@@ -64,6 +64,7 @@ function providerFixture({ flaggedInput = false, flaggedOutput = false, incorrec
   }
   const fetchImpl = async (url, request) => {
     assert.equal(request.headers.get('Authorization'), `Bearer ${TEST_KEY}`);
+    assert.equal(request.redirect, 'manual');
     const path = new URL(url).pathname;
     calls.push(path);
     if (path.endsWith('/transcriptions')) {

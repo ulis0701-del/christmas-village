@@ -54,7 +54,7 @@ function upstream(key, fetchImpl) {
     const headers = new Headers(options.headers);
     headers.set('Authorization', `Bearer ${key}`);
     return fetchImpl(`${PROVIDER}${path}`, {
-      ...options, headers, redirect: 'error', signal: AbortSignal.timeout(14_000),
+      ...options, headers, redirect: 'manual', signal: AbortSignal.timeout(14_000),
     });
   };
 }
