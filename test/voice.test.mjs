@@ -269,6 +269,9 @@ test('obvious contact information is stripped while subsequent story details are
   assert.ok(!result.includes('某巷'));
   assert.ok(!result.includes('0912'));
   assert.ok(result.includes('我喜歡雪'));
+  const story = cleanWords('我住在測試路六號。這裡有白白的雪。', 56, { asSanta: true });
+  assert.match(story, /北極/);
+  assert.doesNotMatch(story, /測試路/);
 });
 
 test('adult free conversation uses the existing key only when its route is enabled', async () => {
@@ -330,7 +333,7 @@ test('free chat stops for a grown-up when the question is flagged, before genera
 });
 
 test('free chat can describe the fictional North Pole home without redacting the answer', async () => {
-  const app = setup({ openChat: true, replyText: '我住在北極喔！那裡到處都是雪。' });
+  const app = setup({ openChat: true, replyText: '我住在很遠很遠的北極唷！那裡到處都是雪。' });
   const question = '老公公你住在哪裡？';
   const answer = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
   assert.equal(answer.status, 200);

@@ -53,12 +53,17 @@ const NARRATOR_RULES = '像坐在壁爐旁的慈祥爺爺，對四歲孩子用�
 const bytes = (value) => new TextEncoder().encode(value).length;
 const safeInteger = (value) => Number.isSafeInteger(value) && value >= 0;
 
-export function cleanWords(value, maximum) {
+export function cleanWords(value, maximum, { asSanta = false } = {}) {
   if (typeof value !== 'string') return '';
   const cleaned = value.normalize('NFC')
     .replace(/https?:\/\/\S+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/giu, '［省略］')
     .replace(/(?:[+＋]?\p{Nd}[\s()（）\-–]*){6,}/gu, '［省略］')
-    .replace(/(?:我(?:的名字)?叫|我住在|我的學校(?:叫|是))[^。！？\n，；,.!?;]{1,35}/gu, '［省略］')
+    .replace(/(?:(我(?:的名字)?叫)|(我住在)|我的學校(?:叫|是))[^。！？\n，；,.!?;]+/gu, (_clause, name, home) => {
+      // Replace the whole clause with a public story detail, with none of its original text.
+      if (asSanta && home) return '北極是我在故事裡的家';
+      if (asSanta && name) return '我是故事裡的聖誕老公公';
+      return '［省略］';
+    })
     .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
@@ -120,13 +125,7 @@ async function chat(send, instructions, turn, limit) {
   const cost = countChat(reply.usage);
   const text = reply.output?.flatMap((item) => item.type === 'message' ? item.content : [])
     .filter((part) => part.type === 'output_text').map((part) => part.text).join('');
-  // Keep fictional self-introductions separate from real names and addresses.
-  const scriptedDetails = text
-    ?.replace(/我(?:就)?住在(?:遙遠的|遥远的)?北[極极](?:的(?:一[間间])?小?木屋(?:[裡里裏])?)?(?=[喔哦呀啦呢，。！？、,.;!?；]|$)/gu,
-      '北極是我在故事裡的家')
-    .replace(/我(?:的名字)?叫(?:做)?聖誕老公公(?=[喔哦呀啦呢，。！？、,.;!?；]|$)/gu,
-      '我是故事裡的聖誕老公公');
-  return { cost, text: reply.status === 'completed' ? cleanWords(scriptedDetails, limit) : '' };
+  return { cost, text: reply.status === 'completed' ? cleanWords(text, limit, { asSanta: true }) : '' };
 }
 
 function normalizedVoiceText(value) {
@@ -226,7 +225,7 @@ export async function runOpenConversation({ apiKey, question, history, fetchImpl
   if (await moderate(send, messages)) return voiceResult(send, ADULT_REPLY, 0, true);
 
   const spoken = await chat(send, OPEN_CHAT_RULES, { question, history }, OPEN_CHAT_REPLY_LIMIT);
-  const candidate = spoken.text || TRY_AGAIN;
+  const candidate = spoken.text && !spoken.text.includes('［省略］') ? spoken.text : TRY_AGAIN;
   const endSession = await moderate(send, [candidate]);
   return voiceResult(send, endSession ? ADULT_REPLY : candidate, spoken.cost, endSession);
 }
