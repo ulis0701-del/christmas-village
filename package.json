@@ -1,0 +1,6 @@
+{
+  "name": "lime-christmas-village",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

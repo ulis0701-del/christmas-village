@@ -1,0 +1,850 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #162338;
+  color: #fdf5e6;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #162338;
+}
+
+/* Centered 16:9 stage: fills horizontal view and preserves full frame without cropping in portrait */
+.scene-frame {
+  position: relative;
+  flex-shrink: 0;
+  width: min(100vw, 177.777778vh);
+  width: min(100vw, 177.777778dvh);
+  height: min(100vh, 56.25vw);
+  height: min(100dvh, 56.25vw);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #162338;
+}
+
+.visit-video {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body[data-view="tour"][data-visit-state="starting"] .visit-video {
+  z-index: 1;
+  opacity: 1;
+}
+
+body[data-view="tour"][data-visit-state="replay-pending"] .visit-video,
+body[data-view="tour"][data-visit-state="playing"] .visit-video,
+body[data-view="tour"][data-visit-state="ended"] .visit-video {
+  z-index: 3;
+  opacity: 1;
+}
+
+.road-canvas {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.visit-still {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Dynamic projected footprint hit target (coordinates set from FootprintsHit projection) */
+.footprints-hit {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  padding: 0;
+  min-width: 72px;
+  min-height: 72px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.footprints-hit:focus-visible {
+  outline: 3px solid rgba(252, 232, 194, 0.94);
+  outline-offset: -3px;
+}
+
+body[data-road-state="walking"] .footprints-hit,
+body[data-road-state="door"] .footprints-hit {
+  pointer-events: none;
+}
+
+/* Dynamic projected door hit target (coordinates set from Cabin_Door projection) */
+.door-hit {
+  position: absolute;
+  z-index: 5;
+  margin: 0;
+  padding: 0;
+  min-width: 72px;
+  min-height: 72px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.door-hit:focus-visible {
+  outline: 3px solid rgba(252, 232, 194, 0.94);
+  outline-offset: -3px;
+}
+
+body:not([data-road-state="door"]) .door-hit,
+body:not([data-view="tour"]) .door-hit,
+body[data-visit-state="starting"] .door-hit,
+body[data-visit-state="replay-pending"] .door-hit,
+body[data-visit-state="playing"] .door-hit,
+body[data-visit-state="ended"] .door-hit {
+  pointer-events: none;
+}
+
+/* Subtle localized ring hint shown only after ~6s idle on valid entry footprints */
+.footprint-hint {
+  position: absolute;
+  z-index: 4;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 224, 168, 0.82);
+  box-shadow: 0 0 14px rgba(255, 198, 118, 0.42);
+  transform: translate(-50%, -50%) scale(0.85);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.footprint-hint.is-visible {
+  animation: footprintHintPulse 2.2s ease-in-out infinite;
+}
+
+@keyframes footprintHintPulse {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.72);
+  }
+  40% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.26);
+  }
+}
+
+/* Golden door ring glow anchored to Door_Witness after 6s idle at door */
+.door-hint {
+  position: absolute;
+  z-index: 4;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 224, 168, 0.86);
+  box-shadow: 0 0 16px rgba(255, 198, 118, 0.5), inset 0 0 10px rgba(255, 224, 168, 0.22);
+  transform: translate(-50%, -50%) scale(0.84);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.door-hint.is-visible {
+  animation: doorHintPulse 2.2s ease-in-out infinite;
+}
+
+@keyframes doorHintPulse {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.74);
+  }
+  40% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.24);
+  }
+}
+
+/* Immediate non-audible visual tap feedback anchored to Door_Witness when knock starts */
+.knock-ripple {
+  position: absolute;
+  z-index: 4;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 234, 194, 0.9);
+  box-shadow: 0 0 18px rgba(255, 206, 128, 0.58);
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.knock-ripple.is-active {
+  animation: knockRipplePulse 0.45s ease-out 1;
+}
+
+@keyframes knockRipplePulse {
+  0% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.42);
+  }
+}
+
+/* Loading, context-lost, and error panels */
+.status-panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 8;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  max-width: min(88vw, 340px);
+  padding: 0.95rem 1.4rem;
+  border: 1px solid rgba(248, 232, 200, 0.24);
+  border-radius: 18px;
+  background: rgba(20, 30, 48, 0.86);
+  color: #fdf5e6;
+  font-size: 1rem;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(6, 10, 18, 0.45);
+}
+
+.error-message {
+  margin: 0;
+}
+
+.pill-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin: 0;
+  min-height: 52px;
+  min-width: 128px;
+  padding: 0.72rem 1.45rem;
+  border: 1px solid rgba(248, 232, 200, 0.28);
+  border-radius: 999px;
+  background: rgba(34, 22, 14, 0.82);
+  color: #fdf5e6;
+  font-family: inherit;
+  font-size: 1.05rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 22px rgba(8, 6, 4, 0.38);
+  transition: background-color 0.16s ease, transform 0.12s ease;
+}
+
+.btn-icon {
+  width: 1.18em;
+  height: 1.18em;
+  flex-shrink: 0;
+}
+
+.pill-btn:hover {
+  background: rgba(50, 33, 21, 0.9);
+}
+
+.pill-btn:active {
+  transform: scale(0.97);
+}
+
+.pill-btn:focus-visible {
+  outline: 3px solid #fce8c2;
+  outline-offset: 3px;
+}
+
+.hud-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0 max(1rem, env(safe-area-inset-left, 0px))
+    max(1.15rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem))
+    max(1rem, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+
+.hud-bottom[data-hud-align="start"] {
+  align-items: flex-start;
+}
+
+.hud-bottom[data-hud-align="end"] {
+  align-items: flex-end;
+}
+
+.hud-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.85rem;
+  max-width: 100%;
+}
+
+.visit-feedback {
+  margin: 0;
+  padding: 0.55rem 1.2rem;
+  border: 1px solid rgba(248, 232, 200, 0.24);
+  border-radius: 999px;
+  background: rgba(20, 30, 48, 0.84);
+  color: #fdf5e6;
+  font-size: 0.95rem;
+  line-height: 1.4;
+  text-align: center;
+  max-width: min(88vw, 340px);
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(6, 10, 18, 0.38);
+}
+
+/* Diagnostics toolbar (?inspect=1 only) */
+.inspect-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: max(0.65rem, calc(env(safe-area-inset-top, 0px) + 0.35rem))
+    max(0.75rem, env(safe-area-inset-right, 0px))
+    0
+    max(0.75rem, env(safe-area-inset-left, 0px));
+  pointer-events: none;
+}
+
+.inspect-btn {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 0.45rem 0.95rem;
+  border: 1px solid rgba(248, 232, 200, 0.28);
+  border-radius: 999px;
+  background: rgba(18, 26, 40, 0.82);
+  color: #fdf5e6;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.inspect-btn[aria-pressed="true"] {
+  background: rgba(196, 128, 52, 0.9);
+  border-color: rgba(255, 232, 190, 0.75);
+  color: #161009;
+}
+
+.inspect-btn:focus-visible {
+  outline: 3px solid #fce8c2;
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (orientation: portrait) {
+  .hud-bottom {
+    padding-bottom: max(0.65rem, calc(env(safe-area-inset-bottom, 0px) + 0.45rem));
+  }
+
+  .pill-btn {
+    min-height: 48px;
+    min-width: 112px;
+  }
+}
+
+@media (max-width: 520px) {
+  .inspect-btn {
+    padding: 0.4rem 0.72rem;
+    font-size: 0.85rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .footprint-hint.is-visible,
+  .door-hint.is-visible {
+    animation: none;
+    opacity: 0.82;
+    transform: translate(-50%, -50%) scale(1);
+  }
+
+  .knock-ripple.is-active {
+    animation: none;
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1);
+  }
+
+  .pill-btn,
+  .ipad-check-sample-btn {
+    transition: none;
+  }
+}
+
+/* Adult-only opt-in iPad diagnostic overlay (?check=ipad only) */
+.ipad-check-root {
+  position: absolute;
+  top: max(0.65rem, calc(env(safe-area-inset-top, 0px) + 0.35rem));
+  right: max(0.75rem, env(safe-area-inset-right, 0px));
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.45rem;
+  max-width: calc(100vw - 1.5rem);
+  pointer-events: none;
+}
+
+.ipad-check-toggle {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 0.48rem 0.95rem;
+  border: 1px solid rgba(248, 232, 200, 0.34);
+  border-radius: 999px;
+  background: rgba(18, 26, 40, 0.88);
+  color: #fdf5e6;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 18px rgba(6, 10, 18, 0.42);
+}
+
+.ipad-check-toggle:hover {
+  background: rgba(30, 42, 64, 0.94);
+}
+
+.ipad-check-toggle[aria-expanded="true"] {
+  background: rgba(196, 128, 52, 0.92);
+  border-color: rgba(255, 232, 190, 0.78);
+  color: #161009;
+}
+
+.ipad-check-toggle:focus-visible,
+.ipad-check-close:focus-visible,
+.ipad-check-sample-btn:focus-visible,
+.ipad-check-save:focus-visible,
+.ipad-check-text-input:focus-visible {
+  outline: 3px solid #fce8c2;
+  outline-offset: 2px;
+}
+
+.ipad-check-panel {
+  pointer-events: auto;
+  width: min(92vw, 440px);
+  max-height: calc(100vh - 5.2rem);
+  max-height: calc(100dvh - 5.2rem);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(248, 232, 200, 0.3);
+  border-radius: 16px;
+  background: rgba(18, 27, 44, 0.95);
+  color: #fdf5e6;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  box-shadow: 0 14px 36px rgba(4, 8, 16, 0.62);
+}
+
+.ipad-check-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.7rem;
+}
+
+.ipad-check-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.ipad-check-close {
+  min-height: 36px;
+  min-width: 60px;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid rgba(248, 232, 200, 0.28);
+  border-radius: 999px;
+  background: rgba(30, 42, 64, 0.85);
+  color: #fdf5e6;
+  font-family: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ipad-check-sample-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  margin-bottom: 0.75rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(248, 232, 200, 0.2);
+  border-radius: 12px;
+  background: rgba(28, 40, 62, 0.58);
+}
+
+.ipad-check-sample-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  min-height: 44px;
+  min-width: 132px;
+  padding: 0.48rem 0.95rem;
+  border: 1px solid rgba(248, 232, 200, 0.34);
+  border-radius: 999px;
+  background: rgba(30, 42, 64, 0.9);
+  color: #fdf5e6;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.ipad-check-sample-btn:hover {
+  background: rgba(44, 60, 88, 0.95);
+}
+
+.ipad-check-sample-btn:active {
+  transform: scale(0.98);
+}
+
+.ipad-check-sample-btn[aria-pressed="true"],
+.ipad-check-sample-btn[data-sample-state="playing"],
+.ipad-check-sample-btn[data-sample-state="loading"] {
+  background: rgba(196, 128, 52, 0.92);
+  border-color: rgba(255, 232, 190, 0.78);
+  color: #161009;
+  font-weight: 600;
+}
+
+.ipad-check-sample-status {
+  margin: 0;
+  flex: 1 1 150px;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: #f6dcb2;
+}
+
+.ipad-check-sample-status:empty {
+  display: none;
+}
+
+.ipad-check-sample-status[data-sample-state="ended"] {
+  color: #a8f0c6;
+}
+
+.ipad-check-sample-status[data-sample-state="error"] {
+  color: #ffd0a6;
+}
+
+.ipad-check-dl {
+  margin: 0 0 0.8rem;
+  display: grid;
+  gap: 0.42rem;
+}
+
+.ipad-check-row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, auto) 1fr;
+  gap: 0.35rem 0.65rem;
+  padding-bottom: 0.38rem;
+  border-bottom: 1px solid rgba(248, 232, 200, 0.12);
+}
+
+.ipad-check-dt {
+  color: #f6dcb2;
+  font-weight: 500;
+}
+
+.ipad-check-dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.ipad-check-transition-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.ipad-check-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.ipad-check-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+}
+
+.ipad-check-input-label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.84rem;
+  color: #f6dcb2;
+}
+
+.ipad-check-text-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid rgba(248, 232, 200, 0.28);
+  border-radius: 10px;
+  background: rgba(12, 19, 32, 0.9);
+  color: #fdf5e6;
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.ipad-check-fieldset {
+  margin: 0;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(248, 232, 200, 0.2);
+  border-radius: 12px;
+}
+
+.ipad-check-legend {
+  padding: 0 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #f6dcb2;
+}
+
+.ipad-check-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  margin-top: 0.25rem;
+}
+
+.ipad-check-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 38px;
+  padding: 0.3rem 0.68rem;
+  border: 1px solid rgba(248, 232, 200, 0.24);
+  border-radius: 999px;
+  background: rgba(30, 42, 64, 0.85);
+  font-size: 0.85rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ipad-check-choice input {
+  margin: 0;
+  accent-color: #f0b865;
+}
+
+.ipad-check-choice:has(input:checked) {
+  border-color: rgba(255, 224, 168, 0.8);
+  background: rgba(94, 62, 26, 0.85);
+}
+
+.ipad-check-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ipad-check-save {
+  min-height: 44px;
+  padding: 0.52rem 1.25rem;
+  border: 1px solid rgba(255, 224, 168, 0.58);
+  border-radius: 999px;
+  background: rgba(196, 128, 52, 0.94);
+  color: #161009;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ipad-check-save:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ipad-check-status {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.ipad-check-status[data-status-kind="success"] {
+  color: #a8f0c6;
+}
+
+.ipad-check-status[data-status-kind="validation"],
+.ipad-check-status[data-status-kind="disabled"],
+.ipad-check-status[data-status-kind="error"] {
+  color: #ffd0a6;
+}
+
+.ipad-check-details {
+  margin-top: 0.7rem;
+  border-top: 1px solid rgba(248, 232, 200, 0.16);
+  padding-top: 0.55rem;
+}
+
+.ipad-check-details summary {
+  cursor: pointer;
+  color: #f6dcb2;
+  font-size: 0.84rem;
+}
+
+.ipad-check-json {
+  margin: 0.45rem 0 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 0.55rem;
+  border-radius: 10px;
+  background: rgba(10, 16, 28, 0.92);
+  color: #dce7f7;
+  font-size: 0.76rem;
+  line-height: 1.38;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 900px) {
+  body[data-inspect="true"] .ipad-check-root {
+    top: calc(env(safe-area-inset-top, 0px) + 3.6rem);
+  }
+}
+
+@media (max-width: 520px) {
+  .ipad-check-row {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
+}
+
+@media (orientation: portrait) {
+  .ipad-check-toggle {
+    min-height: 48px;
+    padding: 0.55rem 1.05rem;
+  }
+
+  .ipad-check-close {
+    min-height: 44px;
+    min-width: 68px;
+    padding: 0.45rem 0.9rem;
+  }
+
+  .ipad-check-sample-box {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+
+  .ipad-check-sample-btn {
+    width: 100%;
+    min-height: 48px;
+    padding: 0.58rem 1.1rem;
+    font-size: 0.96rem;
+  }
+
+  .ipad-check-sample-status {
+    flex: 0 0 auto;
+  }
+
+  .ipad-check-choice {
+    min-height: 44px;
+    padding: 0.4rem 0.8rem;
+  }
+
+  .ipad-check-text-input {
+    min-height: 44px;
+  }
+
+  .ipad-check-save {
+    min-height: 48px;
+  }
+}

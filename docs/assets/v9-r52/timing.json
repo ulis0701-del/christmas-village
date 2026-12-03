@@ -1,0 +1,36 @@
+{
+  "video": "visit.mp4",
+  "poster": "room.webp",
+  "fps": 30,
+  "frameCount": 580,
+  "durationSec": 19.333333,
+  "replayStartSec": 2.6,
+  "dialogue": "greeting",
+  "captions": [
+    {
+      "text": "小萊姆，聖誕快樂！",
+      "startSec": 6.383,
+      "endSec": 8.655
+    },
+    {
+      "text": "你自己跟著雪地腳印找到木屋了。",
+      "startSec": 9.075,
+      "endSec": 12.798
+    },
+    {
+      "text": "遇到新事情，也可以慢慢試。",
+      "startSec": 13.248,
+      "endSec": 16.552
+    },
+    {
+      "text": "爺爺替你加油！",
+      "startSec": 16.992,
+      "endSec": 18.667
+    }
+  ],
+  "subtitles": [],
+  "artRevision": 42,
+  "exteriorRevision": 52,
+  "matchingExteriorFrames": 56,
+  "release": "v9-r52"
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://cdn.jsdelivr.net/npm/wrangler/config-schema.json",
+  "name": "lime-christmas-voice",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": {
+    "SITE_ORIGIN": "https://ulis0701-del.github.io",
+    "OPENAI_ZDR_CONFIRMED": "false"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "BUDGET", "class_name": "SantaBudget" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SantaBudget"] }]
+}

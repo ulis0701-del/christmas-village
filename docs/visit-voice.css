@@ -1,0 +1,103 @@
+.santa-mouth {
+  position: absolute;
+  z-index: 7;
+  left: 49.2%;
+  top: 54.8%;
+  width: max(54px, 12%);
+  height: max(48px, 11%);
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(255, 230, 171, .54);
+  border-radius: 100%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color .18s, box-shadow .18s;
+}
+
+.santa-mouth:focus-visible,
+.santa-mouth:hover {
+  border-color: #ffdb8a;
+  box-shadow: 0 0 18px rgba(255, 214, 130, .55);
+}
+
+.santa-mouth[aria-pressed="true"] {
+  border: 2px solid #f9bd67;
+  box-shadow: 0 0 17px rgba(255, 189, 92, .59);
+}
+
+.santa-mouth:disabled { border-color: transparent; cursor: default; }
+
+.santa-subtitle,
+.santa-voice-panel {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: max(12px, 3.5%);
+  width: max-content;
+  max-width: min(90%, 36rem);
+  margin: 0;
+  padding: .55rem .85rem;
+  transform: translateX(-50%);
+  border: 1px solid rgba(251, 214, 149, .36);
+  border-radius: .8rem;
+  background: rgba(38, 24, 25, .88);
+  color: #fff5db;
+  text-align: center;
+  font-size: clamp(.8rem, 2.18vw, 1.05rem);
+  line-height: 1.5;
+}
+
+.santa-voice-panel { bottom: max(12px, 10%); }
+.santa-voice-panel[data-phase="recording"] { border-color: #ffc66e; }
+.santa-voice-panel p { margin: 0; }
+.santa-reply:not(:empty) { margin-bottom: .3rem; font-weight: 650; }
+.santa-voice-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .35rem .65rem; }
+
+.santa-voice-controls button,
+.santa-consent button {
+  min-height: 44px;
+  padding: .45rem .75rem;
+  border: 1px solid #9b7852;
+  border-radius: .55rem;
+  color: #fff4df;
+  background: #452b29;
+  font: inherit;
+  cursor: pointer;
+}
+
+.santa-consent {
+  width: min(92vw, 32rem);
+  max-height: 88vh;
+  padding: 1.3rem;
+  border: 1px solid #bf9663;
+  border-radius: 1.05rem;
+  color: #fff2db;
+  background: #271d20;
+  line-height: 1.65;
+}
+
+.santa-consent::backdrop { background: rgba(16, 16, 23, .67); }
+.santa-consent h1 { margin: 0; font-size: 1.35rem; }
+.santa-consent input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: .48rem .7rem;
+  border: 1px solid #a2866e;
+  border-radius: .45rem;
+  color: #271d20;
+  background: #fbf1dd;
+  font: inherit;
+}
+
+.santa-consent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.santa-consent button[type="submit"] { background: #7a342b; }
+.santa-consent button:disabled { opacity: .65; cursor: wait; }
+
+@media (orientation: landscape) and (max-height: 550px) {
+  .santa-voice-panel { bottom: 16%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .santa-mouth { transition: none; }
+}
