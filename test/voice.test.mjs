@@ -338,6 +338,15 @@ test('asking about the story nickname works and unknown names are still filtered
   assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 2);
 });
 
+test('the story context leaves space for the full supported question and history', async () => {
+  const app = setup({ openChat: true });
+  const question = '𠮷'.repeat(144);
+  const history = Array.from({ length: 3 }, () => ({ question, reply: '𠮷'.repeat(56) }));
+  const response = await app.request(OPEN_CHAT_PATH, { body: { question, history } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(app.fixture.chat().input[1].content), { question, history });
+});
+
 test('free chat discards private or oversized input and audio before touching the ledger or OpenAI', async () => {
   const app = setup({ openChat: true });
   const clean = { question: '彩虹怎麼來？', history: [] };
