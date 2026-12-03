@@ -5,12 +5,16 @@ export const OPEN_CHAT_BYTE_LIMIT = 4_096;
 export const OPEN_CHAT_CAPTURE_SECONDS = 18;
 
 const privateDetails = /(?:我(?:的名字)?叫|我的(?:名字|[電电][話话]|手[機机]|住址|地址|[學学]校)(?:是|叫|在)|我(?:家)?住在|我家在|我[讀读](?:的是|在|的[學学]校)|https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\p{Nd}[\s()（）+＋-]*){6,})/iu;
+const storyNameReference = /(?:我(?:的名字)?叫|我的名字是)\s*(?:小[萊莱]姆|[什甚][麼么麽](?:名字)?)(?:[嗎吗呢呀啊喔唷])?(?=\s*(?:[，。！？、,.!?；;]|$))/gu;
 
 export function readOpenQuestion(value, limit = OPEN_CHAT_QUESTION_LIMIT) {
   if (typeof value !== 'string') return { error: 'bad_question' };
   const text = value.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
   if (!/[\p{L}\p{Nd}]/u.test(text) || Array.from(text).length > limit) return { error: 'bad_question' };
-  if (privateDetails.test(text.normalize('NFKC'))) return { error: 'private_question' };
+  // A question about the fixed story name is allowed. Check the rest of the utterance for private details.
+  if (privateDetails.test(text.normalize('NFKC').replace(storyNameReference, ' '))) {
+    return { error: 'private_question' };
+  }
   return { text };
 }
 

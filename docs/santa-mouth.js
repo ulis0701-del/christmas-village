@@ -181,19 +181,5 @@ export function createMouthAnimator(canvas, roomImage) {
       animate((now, pose) => mouthAt(track, playhead(context, now) - startsAt, pose));
       return startsAt;
     },
-    playSystemVoice() {
-      const start = performance.now();
-      let boundary = 0;
-      animate((now, pose) => {
-        const elapsed = (now - start) / 1000;
-        const beat = boundary ? clamp((now - boundary) / 210) : (elapsed * (3.4 + .18 * Math.sin(elapsed))) % 1;
-        const opening = Math.sin(Math.PI * beat) * .60;
-        pose[0] = opening * (.67 + .16 * Math.sin(elapsed * 5.6));
-        pose[1] = .08 * opening;
-        pose[2] = .28 * opening;
-        pose[3] = 0;
-      });
-      return () => { boundary = performance.now(); };
-    },
   };
 }

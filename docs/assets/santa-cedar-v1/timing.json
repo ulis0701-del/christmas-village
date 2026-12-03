@@ -1,0 +1,40 @@
+{
+  "video": "visit.mp4",
+  "poster": "../v9-r52/room.webp",
+  "fps": 30,
+  "frameCount": 514,
+  "durationSec": 17.133333,
+  "replayStartSec": 2.6,
+  "dialogue": "greeting",
+  "captions": [
+    {
+      "text": "小萊姆，聖誕快樂！",
+      "startSec": 6.333,
+      "endSec": 8.693
+    },
+    {
+      "text": "你自己跟著雪地腳印找到木屋了。",
+      "startSec": 8.983,
+      "endSec": 11.763
+    },
+    {
+      "text": "遇到新事情，也可以慢慢試。",
+      "startSec": 12.053,
+      "endSec": 14.863
+    },
+    {
+      "text": "爺爺替你加油！",
+      "startSec": 15.153,
+      "endSec": 16.623
+    }
+  ],
+  "subtitles": [],
+  "artRevision": 42,
+  "exteriorRevision": 52,
+  "matchingExteriorFrames": 56,
+  "release": "v9-r52",
+  "voice": {
+    "model": "gpt-realtime-2.1-mini",
+    "name": "cedar"
+  }
+}

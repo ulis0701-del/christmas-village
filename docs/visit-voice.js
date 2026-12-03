@@ -1,11 +1,11 @@
 import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
-} from './open-chat-turn.js?v=7';
+} from './open-chat-turn.js?v=8';
 import { recordSpeech } from './voice-recorder.js?v=7';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=7';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
-import { createMouthAnimator } from './santa-mouth.js?v=1';
+import { createMouthAnimator } from './santa-mouth.js?v=2';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -46,7 +46,9 @@ const initialPrompt = '點一下，看到「我在聽」再說話。';
 const choosePrompt = '還想聊，點嘴巴或選一個問題。';
 const localVoiceError = '語音辨識暫時開不起來。可以點一個問題。';
 const micMessage = '麥克風沒開啟。可以點一個問題，或在 Safari 允許麥克風後再試。';
-const replayPrompt = '請從更多選項重聽回覆。';
+const replayPrompt = '聲音暫時沒播出。可以從更多選項重聽。';
+const silentReply = '這句暫時沒有聲音。你可以點一下繼續聊。';
+const sessionEnded = '這次聊天先到這裡。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
 const talkLabels = { idle: '跟老公公說話', recording: '我在聽', speaking: '老公公在說話', waiting: '想一想…' };
 let readiness = null;
@@ -65,11 +67,15 @@ let lastReply = null;
 let greetingCues = [];
 let captionsShown = false;
 
+const hasAudio = (response) => typeof response?.audio === 'string' &&
+  response.audio.length > 60 && response.audio.length <= AUDIO_LIMIT;
+const playbackNotice = (response) => hasAudio(response) ? replayPrompt : silentReply;
+
 function showCopy() {
   const message = status.textContent;
   const notice = phase === 'idle' && message && message !== initialPrompt && message !== choosePrompt;
   status.classList.toggle('sr-only', !notice && !(captionsShown && phase === 'waiting'));
-  const needText = phase === 'idle' && message === replayPrompt;
+  const needText = phase === 'idle' && [replayPrompt, silentReply, sessionEnded].includes(message);
   reply.classList.toggle('sr-only', !needText && !(captionsShown && phase === 'speaking'));
 }
 
@@ -81,7 +87,7 @@ function showPhase(next, message, offerTopics = false) {
   mouth.disabled = startChat.disabled = busy || budgetDepleted;
   talkLabel.textContent = talkLabels[next] ?? '準備中…';
   endChat.hidden = !chatActive;
-  listenAgain.hidden = !lastReply;
+  listenAgain.hidden = !hasAudio(lastReply);
   listenAgain.disabled = busy && next !== 'recording';
   topicChoices.hidden = busy || budgetDepleted || voiceRoute === OPEN_ROUTE || !offerTopics;
   showCopy();
@@ -192,7 +198,8 @@ function updateSubtitle() {
   if (current && subtitle.textContent !== current.text) subtitle.textContent = current.text;
 }
 for (const event of ['timeupdate', 'seeking', 'ended', 'emptied']) visit.addEventListener(event, updateSubtitle);
-fetch('assets/v9-r52/timing.json').then((response) => response.json()).then(({ captions }) => {
+const visitMedia = body.dataset.visitMedia ?? body.dataset.villageRelease;
+fetch(`assets/${visitMedia}/timing.json`).then((response) => response.json()).then(({ captions }) => {
   if (Array.isArray(captions)) greetingCues = captions;
   updateSubtitle();
 }).catch(() => {});
@@ -207,45 +214,9 @@ function readyAudio() {
   return audioContext;
 }
 
-function playLocalVoice(text) {
-  const system = window.speechSynthesis;
-  const voices = system?.getVoices().filter((voice) => voice.localService && /^zh-(?:TW|CN|HK)/i.test(voice.lang));
-  const voice = voices?.find((candidate) => /zhiwei/i.test(candidate.name)) ??
-    voices?.find((candidate) => /^zh-TW/i.test(candidate.lang)) ?? voices?.[0];
-  if (!voice) return null;
-  const line = new SpeechSynthesisUtterance(text);
-  line.voice = voice;
-  line.lang = voice.lang;
-  line.rate = .86;
-  line.pitch = .86;
-  return new Promise((resolve) => {
-    let onBoundary = null;
-    let finished = false;
-    const timer = setTimeout(() => {
-      if (speaker?.line === line) system.cancel();
-      finish(false);
-    }, 22_000);
-    function finish(played) {
-      if (finished) return;
-      finished = true;
-      if (speaker?.line === line) speaker = null;
-      clearTimeout(timer);
-      mouthMotion.stop();
-      line.onstart = line.onboundary = line.onend = line.onerror = null;
-      resolve(played);
-    }
-    line.onstart = () => { onBoundary = mouthMotion.playSystemVoice(); };
-    line.onboundary = () => { onBoundary?.(); };
-    line.onend = () => finish(true);
-    line.onerror = () => finish(false);
-    speaker = { line, stop: () => { system.cancel(); finish(false); } };
-    system.speak(line);
-  });
-}
-
 async function say(response, signal) {
   const context = audioContext;
-  if (context && typeof response.audio === 'string' && response.audio.length <= AUDIO_LIMIT) {
+  if (context && hasAudio(response)) {
     try {
       const buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
       if (!signal.aborted && context.state !== 'running') {
@@ -277,22 +248,22 @@ async function say(response, signal) {
           try { node.start(startsAt); } catch { stop(false); }
         });
       }
-    } catch { /* use the device's local voice when available */ }
+    } catch { /* Keep the reply available as text if Cedar audio cannot play. */ }
   }
-  return !signal.aborted && (await playLocalVoice(response.reply)) === true;
+  return false;
 }
 
 async function readReply(response, controller) {
   if (controller.signal.aborted || !inRoom) return false;
   lastReply = response;
   reply.textContent = response.reply;
-  showPhase('speaking', '聖誕老公公正在說話');
+  if (hasAudio(response)) showPhase('speaking', '聖誕老公公正在說話');
   const spoken = await say(response, controller.signal);
   if (controller.signal.aborted || !inRoom) return false;
   if (response.endSession) {
     clearSession();
     reply.textContent = response.reply;
-    showPhase('idle', '這次聊天先到這裡。');
+    showPhase('idle', sessionEnded);
     return false;
   }
   return spoken;
@@ -380,7 +351,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
     const spoken = await readReply(response, controller);
     if (controller.signal.aborted || !inRoom) return;
     continueChat = spoken && !chosenTopic;
-    if (!continueChat) showPhase('idle', spoken ? choosePrompt : replayPrompt, Boolean(chosenTopic));
+    if (!continueChat) showPhase('idle', spoken ? choosePrompt : playbackNotice(response), Boolean(chosenTopic));
   } catch (error) {
     if (controller.signal.aborted && controller.signal.reason !== 'timeout') return;
     if (error.message === 'budget_limit') {
@@ -417,7 +388,7 @@ endChat.addEventListener('click', () => {
   showPhase('idle', initialPrompt);
 });
 listenAgain.addEventListener('click', async () => {
-  if (!lastReply || !inRoom || (phase !== 'idle' && phase !== 'recording')) return;
+  if (!hasAudio(lastReply) || !inRoom || (phase !== 'idle' && phase !== 'recording')) return;
   options.open = false;
   cancelTurn();
   readyAudio();
@@ -428,7 +399,7 @@ listenAgain.addEventListener('click', async () => {
     const played = await readReply(lastReply, controller);
     if (!controller.signal.aborted) {
       chatActive = false;
-      showPhase('idle', played ? initialPrompt : replayPrompt);
+      showPhase('idle', played ? initialPrompt : playbackNotice(lastReply));
     }
   } catch {
     if (operation === controller) {

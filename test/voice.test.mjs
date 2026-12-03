@@ -58,6 +58,7 @@ function providerFixture({
       assert.equal(response.conversation, 'none');
       assert.deepEqual(response.output_modalities, ['audio']);
       assert.equal(response.audio.output.format.rate, 24_000);
+      assert.equal(response.audio.output.voice, 'cedar');
       assert.equal(response.max_output_tokens, 720);
       emit({ type: 'response.output_audio.delta', delta: toBase64(new Uint8Array(4000)) });
       const text = response.input[0].content[0].text;
@@ -302,6 +303,39 @@ test('an arbitrary question and recent follow-up context reach the dedicated tex
   assert.equal(request.reasoning.effort, 'low');
   assert.deepEqual(JSON.parse(request.input.at(-1).content), body);
   assert.deepEqual(app.fixture.calls, ['/v1/moderations', '/v1/responses', '/v1/moderations', '/v1/realtime']);
+});
+
+test('Santa recognizes the story visitor from the first turn and keeps the scene context on follow-ups', async () => {
+  const app = setup({ openChat: true, replyText: '你跟著雪地上的腳印找到木屋，還自己敲了門！' });
+  const question = '你還記得我怎麼找到這裡的嗎？';
+  const first = await (await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } })).json();
+  const firstPrompt = app.fixture.chat().input[0].content;
+  assert.match(first.reply, /^小萊姆，/);
+  assert.ok(first.audio);
+  const followUp = await app.request(OPEN_CHAT_PATH, {
+    body: { question: '找到之後呢？', history: [{ question, reply: first.reply }] },
+  });
+  assert.equal(followUp.status, 200);
+  for (const context of [firstPrompt, app.fixture.chat().input[0].content]) {
+    assert.match(context, /小萊姆/);
+    assert.match(context, /雪地.*腳印.*木屋.*敲門/);
+    assert.match(context, /祝福/);
+  }
+});
+
+test('asking about the story nickname works and unknown names are still filtered', async () => {
+  const app = setup({ openChat: true, replyText: '在故事裡，你是小萊姆呀！' });
+  for (const question of ['你知道我的名字是什麼嗎？', '你記得我叫小莱姆嗎？']) {
+    const response = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
+    assert.equal(response.status, 200);
+    const { reply, audio } = await response.json();
+    assert.match(reply, /小萊姆/);
+    assert.ok(audio);
+  }
+  for (const question of ['我叫小萊姆張三。', '我叫小萊姆，電話是 0912-345-678。', '我叫測試娃。']) {
+    assert.equal((await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } })).status, 422);
+  }
+  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 2);
 });
 
 test('free chat discards private or oversized input and audio before touching the ledger or OpenAI', async () => {
