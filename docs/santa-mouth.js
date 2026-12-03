@@ -1,0 +1,199 @@
+const POSES = 4;
+const TRACK_RATE = 50;
+const DISPLAY_INTERVAL = 31;
+const MASK_URL = new URL('./assets/santa-mouth-v1/frame.json', import.meta.url);
+const clamp = (value) => Math.max(0, Math.min(1, value));
+
+// An audio envelope drives the jaw. The relative band energy adds a round or spread shape.
+export function analyzeSpeech(samples, sampleRate) {
+  const step = Math.max(1, Math.round(sampleRate / TRACK_RATE));
+  const length = Math.ceil(samples.length / step);
+  const levels = new Float32Array(length);
+  const rounded = new Float32Array(length);
+  const spread = new Float32Array(length);
+  const frames = new Float32Array(length * POSES);
+  const lowCoefficient = 1 - Math.exp(-2 * Math.PI * 520 / sampleRate);
+  const midCoefficient = 1 - Math.exp(-2 * Math.PI * 2_600 / sampleRate);
+  let low = 0;
+  let mids = 0;
+
+  for (let frame = 0; frame < length; frame++) {
+    const start = frame * step;
+    const end = Math.min(samples.length, start + step);
+    let energy = 0;
+    let lowEnergy = 0;
+    let midEnergy = 0;
+    for (let i = start; i < end; i++) {
+      const sample = samples[i];
+      low += lowCoefficient * (sample - low);
+      mids += midCoefficient * (sample - mids);
+      energy += sample * sample;
+      lowEnergy += low * low;
+      midEnergy += (mids - low) ** 2;
+    }
+    const lowShare = Math.sqrt(lowEnergy / Math.max(energy, 1e-6));
+    const midShare = Math.sqrt(midEnergy / Math.max(energy, 1e-6));
+    levels[frame] = Math.sqrt(energy / (end - start));
+    rounded[frame] = .67 * clamp((lowShare - .32) * 1.55);
+    spread[frame] = .73 * clamp((midShare - .14) * 1.7) * (1 - rounded[frame]);
+  }
+
+  const voiced = levels.filter((level) => level > .0035).sort();
+  const reference = voiced[Math.floor(.83 * voiced.length)] ?? 0;
+  const floor = Math.max(.0035, reference * .04);
+  const span = Math.max(.02, reference * .87) - floor;
+  const previous = new Float32Array(POSES);
+  const target = new Float32Array(POSES);
+  let priorEnergy = 0;
+
+  for (let frame = 0; frame < length; frame++) {
+    const voice = .94 * Math.pow(clamp((levels[frame] - floor) / span), .59);
+    target[0] = voice * (1 - rounded[frame] - spread[frame]);
+    target[1] = voice * spread[frame];
+    target[2] = voice * rounded[frame];
+    target[3] = voice < .07 ? .14 * priorEnergy : 0;
+    const blend = voice > priorEnergy ? .65 : .54;
+    for (let pose = 0; pose < POSES; pose++) {
+      const value = previous[pose] + (target[pose] - previous[pose]) * blend;
+      previous[pose] = value < .002 ? 0 : value;
+      frames[frame * POSES + pose] = previous[pose];
+    }
+    priorEnergy = voice;
+  }
+  return { frames, stepSeconds: step / sampleRate, duration: samples.length / sampleRate };
+}
+
+export function mouthAt(track, time, output = new Float32Array(POSES)) {
+  if (time < 0 || time >= track.duration) {
+    output.fill(0);
+    return output;
+  }
+  const position = time / track.stepSeconds;
+  const frame = Math.floor(position);
+  const fraction = position - frame;
+  for (let pose = 0; pose < POSES; pose++) {
+    const first = track.frames[frame * POSES + pose] ?? 0;
+    const next = track.frames[(frame + 1) * POSES + pose] ?? 0;
+    output[pose] = first + (next - first) * fraction;
+  }
+  return output;
+}
+
+async function loadPaint(canvas) {
+  const response = await fetch(MASK_URL);
+  if (!response.ok) throw new Error('Mouth atlas geometry unavailable');
+  const { stage, rect } = await response.json();
+  const [stageWidth, stageHeight] = stage;
+  const [x, y, width, height] = rect;
+  if (![...stage, ...rect].every(Number.isFinite) || Math.min(width, height) <= 0 ||
+      x < 0 || y < 0 || x + width > stageWidth || y + height > stageHeight) {
+    throw new Error('Invalid mouth geometry');
+  }
+  const image = new Image();
+  const loaded = new Promise((resolve, reject) => {
+    image.onload = resolve;
+    image.onerror = reject;
+  });
+  image.src = new URL('./poses.webp', MASK_URL);
+  await loaded;
+  if (image.naturalWidth !== width * POSES || image.naturalHeight !== height) {
+    throw new Error('Invalid mouth poses');
+  }
+  canvas.width = width;
+  canvas.height = height;
+  canvas.style.left = `${100 * x / stageWidth}%`;
+  canvas.style.top = `${100 * y / stageHeight}%`;
+  canvas.style.width = `${100 * width / stageWidth}%`;
+  canvas.style.height = `${100 * height / stageHeight}%`;
+  return image;
+}
+
+function playhead(context, now) {
+  const clock = context.getOutputTimestamp?.();
+  if (clock?.performanceTime > 0 && Math.abs(now - clock.performanceTime) < 250) {
+    return clock.contextTime + (now - clock.performanceTime) / 1000;
+  }
+  return context.currentTime - (context.outputLatency ?? 0);
+}
+
+export function createMouthAnimator(canvas, roomImage) {
+  const ctx = canvas.getContext('2d');
+  const weights = new Float32Array(POSES);
+  let ready = null;
+  let run = null;
+  let frameId = 0;
+  const prepare = () => {
+    if (!ctx) return Promise.resolve(null);
+    ready ??= loadPaint(canvas).catch(() => null);
+    return ready;
+  };
+
+  function stop() {
+    run = null;
+    cancelAnimationFrame(frameId);
+    frameId = 0;
+    if (!canvas.hidden) ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.hidden = true;
+  }
+
+  function animate(sample) {
+    stop();
+    run = sample;
+    void prepare().then((image) => {
+      if (!image || run !== sample) return;
+      let painted = -Infinity;
+      function draw(now) {
+        if (run !== sample) return;
+        if (now - painted >= DISPLAY_INTERVAL) {
+          painted = now;
+          sample(now, weights);
+          const total = weights.reduce((sum, weight) => sum + weight, 0);
+          if (!canvas.hidden || total > .012) ctx.clearRect(0, 0, canvas.width, canvas.height);
+          if (total <= .012 || roomImage.hidden || !roomImage.naturalWidth) {
+            canvas.hidden = true;
+          } else {
+            canvas.hidden = false;
+            // Successive source-over draws reproduce weights relative to the visible rest pose.
+            let accumulated = Math.max(0, 1 - total);
+            for (let i = 0; i < POSES; i++) {
+              const weight = weights[i];
+              accumulated += weight;
+              if (weight < .002) continue;
+              ctx.globalAlpha = weight / accumulated;
+              ctx.drawImage(image, i * canvas.width, 0, canvas.width, canvas.height,
+                0, 0, canvas.width, canvas.height);
+            }
+            ctx.globalAlpha = 1;
+          }
+        }
+        frameId = requestAnimationFrame(draw);
+      }
+      frameId = requestAnimationFrame(draw);
+    });
+  }
+
+  return {
+    prepare, stop,
+    playBuffer(buffer, context) {
+      if (!ctx) return context.currentTime;
+      const track = analyzeSpeech(buffer.getChannelData(0), buffer.sampleRate);
+      const startsAt = context.currentTime + .022;
+      animate((now, pose) => mouthAt(track, playhead(context, now) - startsAt, pose));
+      return startsAt;
+    },
+    playSystemVoice() {
+      const start = performance.now();
+      let boundary = 0;
+      animate((now, pose) => {
+        const elapsed = (now - start) / 1000;
+        const beat = boundary ? clamp((now - boundary) / 210) : (elapsed * (3.4 + .18 * Math.sin(elapsed))) % 1;
+        const opening = Math.sin(Math.PI * beat) * .60;
+        pose[0] = opening * (.67 + .16 * Math.sin(elapsed * 5.6));
+        pose[1] = .08 * opening;
+        pose[2] = .28 * opening;
+        pose[3] = 0;
+      });
+      return () => { boundary = performance.now(); };
+    },
+  };
+}

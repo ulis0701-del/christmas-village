@@ -5,11 +5,14 @@ import {
 import { recordSpeech } from './voice-recorder.js?v=7';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=7';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
+import { createMouthAnimator } from './santa-mouth.js?v=1';
 
 const body = document.body;
 const visit = document.getElementById('visit');
 const mouth = document.getElementById('santa-mouth');
+const mouthMotion = createMouthAnimator(document.getElementById('santa-mouth-motion'), document.getElementById('visit-room-still'));
 const startChat = document.getElementById('santa-start-chat');
+const talkLabel = document.getElementById('santa-talk-label');
 const voicePanel = document.getElementById('santa-voice-panel');
 const voiceNote = document.getElementById('santa-voice-note');
 const openVoiceNote = document.getElementById('santa-open-voice-note');
@@ -18,6 +21,12 @@ const reply = document.getElementById('santa-reply');
 const endChat = document.getElementById('santa-stop-chat');
 const listenAgain = document.getElementById('santa-play-reply');
 const topicChoices = document.getElementById('santa-topic-choices');
+const options = document.getElementById('santa-options');
+const captions = document.getElementById('santa-captions');
+const roomActions = document.getElementById('santa-room-actions');
+const hudActions = document.getElementById('hud-actions');
+const replayGreeting = document.getElementById('replay');
+const returnVillage = document.getElementById('reset-road');
 const subtitle = document.getElementById('santa-subtitle');
 const api = document.querySelector('meta[name="santa-voice-api"]')?.content.replace(/\/$/, '');
 
@@ -36,8 +45,9 @@ const initialPrompt = '點一下，看到「我在聽」再說話。';
 const choosePrompt = '還想聊，點嘴巴或選一個問題。';
 const localVoiceError = '語音辨識暫時開不起來。可以點一個問題。';
 const micMessage = '麥克風沒開啟。可以點一個問題，或在 Safari 允許麥克風後再試。';
-const replayPrompt = '回覆已經準備好。點「聽這句」播放。';
+const replayPrompt = '請從更多選項重聽回覆。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
+const talkLabels = { idle: '跟老公公說話', recording: '我在聽', speaking: '老公公在說話', waiting: '想一想…' };
 let readiness = null;
 let voiceRoute = null;
 let budgetDepleted = false;
@@ -52,22 +62,32 @@ let audioContext = null;
 let speaker = null;
 let lastReply = null;
 let greetingCues = [];
+let captionsShown = false;
+
+function showCopy() {
+  const message = status.textContent;
+  const notice = phase === 'idle' && message && message !== initialPrompt && message !== choosePrompt;
+  status.classList.toggle('sr-only', !notice && !(captionsShown && phase === 'waiting'));
+  const needText = phase === 'idle' && message === replayPrompt;
+  reply.classList.toggle('sr-only', !needText && !(captionsShown && phase === 'speaking'));
+}
 
 function showPhase(next, message, offerTopics = false) {
   phase = next;
   voicePanel.dataset.phase = next;
   status.textContent = message;
-  const listening = next === 'recording';
   const busy = next !== 'idle';
-  mouth.dataset.listening = String(listening);
   mouth.disabled = startChat.disabled = busy || budgetDepleted;
-  startChat.textContent = listening ? '我在聽' : busy ? '請等一下' : '跟老公公說話';
+  talkLabel.textContent = talkLabels[next] ?? '準備中…';
   endChat.hidden = !chatActive;
-  listenAgain.hidden = busy || !lastReply;
+  listenAgain.hidden = !lastReply;
+  listenAgain.disabled = busy && next !== 'recording';
   topicChoices.hidden = busy || budgetDepleted || voiceRoute === OPEN_ROUTE || !offerTopics;
+  showCopy();
 }
 
 function stopSpeaker() {
+  mouthMotion.stop();
   if (speaker) {
     const playing = speaker;
     speaker = null;
@@ -75,17 +95,22 @@ function stopSpeaker() {
   }
 }
 
-function clearSession() {
+function cancelTurn() {
   operation?.abort();
   operation = null;
   stopSpeaker();
-  lastReply = null;
+}
+
+function clearSession({ keepReply = false } = {}) {
+  cancelTurn();
+  options.open = false;
+  if (!keepReply) lastReply = null;
   chatActive = false;
   recentTopics = [];
   recentQuestions = [];
   speechListener?.dispose();
   speechListener = null;
-  reply.textContent = '';
+  reply.textContent = keepReply ? (lastReply?.reply ?? '') : '';
   if (audioContext) {
     audioContext.close().catch(() => {});
     audioContext = null;
@@ -107,7 +132,7 @@ function getReady() {
       if (!route) readiness = null;
       voiceRoute = route;
       if (route === OPEN_ROUTE) {
-        voiceNote.textContent = 'AI 聖誕老公公 · 自由聊天供滿 18 歲使用';
+        voiceNote.textContent = 'AI 語音 · 18+';
         openVoiceNote.hidden = false;
       }
       return route;
@@ -126,15 +151,19 @@ async function postTurn(route, turn, signal) {
 }
 
 function observeRoom() {
-  const next = body.dataset.visitState === 'ended';
+  const state = body.dataset.visitState;
+  if (state === 'playing' || state === 'ended') void mouthMotion.prepare();
+  const next = state === 'ended';
   if (next === inRoom) return;
   inRoom = next;
   mouth.hidden = !inRoom;
   voicePanel.hidden = !inRoom;
   if (!inRoom) {
+    hudActions.append(replayGreeting, returnVillage);
     clearSession();
     return;
   }
+  roomActions.append(replayGreeting, returnVillage);
   showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
   getReady().then((ready) => {
     if (!ready && inRoom && phase === 'idle' && !chatActive && !budgetDepleted) {
@@ -181,16 +210,23 @@ function playLocalVoice(text) {
   line.rate = .86;
   line.pitch = .86;
   return new Promise((resolve) => {
+    let onBoundary = null;
+    let finished = false;
     const timer = setTimeout(() => {
       if (speaker?.line === line) system.cancel();
       finish(false);
     }, 22_000);
     function finish(played) {
+      if (finished) return;
+      finished = true;
       if (speaker?.line === line) speaker = null;
       clearTimeout(timer);
-      line.onend = line.onerror = null;
+      mouthMotion.stop();
+      line.onstart = line.onboundary = line.onend = line.onerror = null;
       resolve(played);
     }
+    line.onstart = () => { onBoundary = mouthMotion.playSystemVoice(); };
+    line.onboundary = () => { onBoundary?.(); };
     line.onend = () => finish(true);
     line.onerror = () => finish(false);
     speaker = { line, stop: () => { system.cancel(); finish(false); } };
@@ -219,6 +255,7 @@ async function say(response, signal) {
             ended = true;
             clearTimeout(timer);
             node.onended = null;
+            mouthMotion.stop();
             try { node.stop(); } catch { /* already ended */ }
             node.disconnect();
             if (speaker?.node === node) speaker = null;
@@ -226,7 +263,9 @@ async function say(response, signal) {
           }
           speaker = { node, stop: () => stop(false) };
           node.onended = () => stop(true);
-          try { node.start(); } catch { stop(false); }
+          let startsAt = context.currentTime;
+          try { startsAt = mouthMotion.playBuffer(buffer, context); } catch { /* Audio can play on its own. */ }
+          try { node.start(startsAt); } catch { stop(false); }
         });
       }
     } catch { /* use the device's local voice when available */ }
@@ -237,14 +276,14 @@ async function say(response, signal) {
 async function readReply(response, controller) {
   if (controller.signal.aborted || !inRoom) return false;
   lastReply = response;
-  showPhase('speaking', '聖誕老公公正在說話');
   reply.textContent = response.reply;
+  showPhase('speaking', '聖誕老公公正在說話');
   const spoken = await say(response, controller.signal);
   if (controller.signal.aborted || !inRoom) return false;
   if (response.endSession) {
     clearSession();
     reply.textContent = response.reply;
-    showPhase('idle', '請家長一起來看看');
+    showPhase('idle', '這次聊天先到這裡。');
     return false;
   }
   return spoken;
@@ -275,6 +314,7 @@ async function listenForSpeech(context, signal, openChat) {
 
 async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
   if (!inRoom || operation || budgetDepleted) return;
+  if (!automatic) options.open = false;
   chatActive = true;
   if (!automatic) reply.textContent = '';
   operation = new AbortController();
@@ -364,23 +404,53 @@ topicChoices.addEventListener('click', ({ target }) => {
   if (isTopic(topic)) void doTurn({ topic });
 });
 endChat.addEventListener('click', () => {
-  clearSession();
-  showPhase('idle', '聊天結束了。還可以再聽祝福');
+  clearSession({ keepReply: true });
+  showPhase('idle', initialPrompt);
 });
 listenAgain.addEventListener('click', async () => {
-  if (!lastReply || operation || !inRoom) return;
+  if (!lastReply || !inRoom || (phase !== 'idle' && phase !== 'recording')) return;
+  options.open = false;
+  cancelTurn();
   readyAudio();
+  chatActive = true;
   const controller = new AbortController();
   operation = controller;
   try {
     const played = await readReply(lastReply, controller);
-    if (!controller.signal.aborted) showPhase('idle', played ? initialPrompt : replayPrompt);
+    if (!controller.signal.aborted) {
+      chatActive = false;
+      showPhase('idle', played ? initialPrompt : replayPrompt);
+    }
   } catch {
-    if (operation === controller) showPhase('idle', genericError);
+    if (operation === controller) {
+      chatActive = false;
+      showPhase('idle', genericError);
+    }
   } finally {
     if (operation === controller) operation = null;
   }
 });
+
+captions.addEventListener('click', () => {
+  captionsShown = !captionsShown;
+  captions.setAttribute('aria-pressed', String(captionsShown));
+  captions.textContent = captionsShown ? '隱藏字幕' : '顯示字幕';
+  options.open = false;
+  showCopy();
+});
+roomActions.addEventListener('click', ({ target }) => {
+  if (target.closest('#replay, #reset-road')) clearSession();
+}, { capture: true });
+options.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    options.open = false;
+    options.querySelector('summary').focus();
+  }
+});
+document.addEventListener('pointerdown', ({ target }) => {
+  if (options.open && !options.contains(target)) options.open = false;
+});
+body.dataset.santaDock = 'ready';
 
 function leaveChat() {
   clearSession();
