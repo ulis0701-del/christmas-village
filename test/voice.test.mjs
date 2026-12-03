@@ -318,6 +318,12 @@ test('an arbitrary question and recent text context reach the same GPT-Live sess
   };
   const response = await app.request(OPEN_CHAT_PATH, { body });
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Access-Control-Expose-Headers'), 'Server-Timing');
+  const timing = response.headers.get('Server-Timing');
+  for (const phase of ['moderate-input', 'live-connect', 'live-start', 'live-first-voice', 'live-output',
+    'live-finalize', 'moderate-output', 'budget-reserve', 'budget-settle']) {
+    assert.match(timing, new RegExp(`(?:^|, )${phase};dur=\\d+(?:,|$)`));
+  }
   const result = await response.json();
   assert.ok(result.reply && result.audio);
   const request = app.fixture.chat();

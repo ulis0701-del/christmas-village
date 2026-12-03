@@ -1,30 +1,98 @@
-import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js';
+import { MAX_RECORD_SECONDS, RECORD_RATE, trimInitialSilence } from './wav.js?v=8';
 
 const worklets = new WeakMap();
 const INITIAL_WAIT_SECONDS = 7;
-const END_PAUSE_SECONDS = 1.45;
+const END_PAUSE_SECONDS = 1.12;
+const QUESTION_PAUSE_SECONDS = .76;
+const LEAD_IN_SECONDS = .64;
+const STREAM_BATCH_SECONDS = .12;
 
-export function resampleSpeech(blocks, inputRate, maxSeconds = MAX_RECORD_SECONDS) {
-  const source = new Float32Array(blocks.reduce((size, chunk) => size + chunk.length, 0));
-  let offset = 0;
-  for (const chunk of blocks) {
-    source.set(chunk, offset);
-    offset += chunk.length;
-  }
+export function createSpeechResampler(inputRate) {
   const ratio = inputRate / RECORD_RATE;
-  const samples = Math.min(RECORD_RATE * maxSeconds, Math.floor(source.length / ratio));
-  const pcm = new Float32Array(samples);
-  for (let i = 0; i < samples; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.max(start + 1, Math.floor((i + 1) * ratio));
-    let total = 0;
-    for (let j = start; j < end; j++) total += source[j] ?? 0;
-    pcm[i] = Math.max(-1, Math.min(1, total / (end - start)));
-  }
-  return pcm;
+  let remainder = new Float32Array(0);
+  let sourceStart = 0;
+  let emitted = 0;
+
+  return (blocks) => {
+    const length = blocks.reduce((size, chunk) => size + chunk.length, remainder.length);
+    const source = new Float32Array(length);
+    source.set(remainder);
+    let offset = remainder.length;
+    for (const chunk of blocks) {
+      source.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const limit = Math.floor((sourceStart + length) / ratio);
+    const pcm = new Float32Array(limit - emitted);
+    for (let i = emitted; i < limit; i++) {
+      const start = Math.floor(i * ratio) - sourceStart;
+      const end = Math.max(start + 1, Math.floor((i + 1) * ratio) - sourceStart);
+      let total = 0;
+      for (let j = start; j < end; j++) total += source[j];
+      pcm[i - emitted] = Math.max(-1, Math.min(1, total / (end - start)));
+    }
+    emitted = limit;
+    const consumed = Math.floor(emitted * ratio) - sourceStart;
+    remainder = source.slice(consumed);
+    sourceStart += consumed;
+    return pcm;
+  };
 }
 
-export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS) {
+export function resampleSpeech(blocks, inputRate, maxSeconds = MAX_RECORD_SECONDS) {
+  return createSpeechResampler(inputRate)(blocks).subarray(0, RECORD_RATE * maxSeconds);
+}
+
+export function createSpeechWindow(rate, maxSeconds, questionComplete = () => false) {
+  const calibrationFrames = .16 * rate;
+  let frames = 0;
+  let firstVoice = -1;
+  let lastVoice = 0;
+  let voiceRun = 0;
+  let noiseFloor = .0015;
+  let startupLow = Infinity;
+  let startupHigh = 0;
+
+  return {
+    quietSpeechLevel: () => Math.max(.0022, noiseFloor * 1.3),
+    push(block) {
+      let sum = 0;
+      let squares = 0;
+      for (const sample of block) {
+        sum += sample;
+        squares += sample * sample;
+      }
+      const level = Math.sqrt(Math.max(0, squares / block.length - (sum / block.length) ** 2));
+      if (frames < calibrationFrames) {
+        startupLow = Math.min(startupLow, level);
+        startupHigh = Math.max(startupHigh, level);
+        if (frames + block.length >= calibrationFrames && startupLow >= startupHigh * .72 && startupLow <= .012) {
+          noiseFloor = startupLow;
+          voiceRun = 0;
+        }
+      }
+      frames += block.length;
+
+      const threshold = firstVoice < 0 ? Math.max(.0034, noiseFloor * 1.9) : Math.max(.0026, noiseFloor * 1.45);
+      if (level >= threshold) {
+        voiceRun += block.length;
+        if (firstVoice < 0 && frames >= calibrationFrames && voiceRun >= .075 * rate) firstVoice = frames - voiceRun;
+        if (firstVoice >= 0) lastVoice = frames;
+      } else {
+        voiceRun = 0;
+        noiseFloor = .94 * noiseFloor + .06 * level;
+      }
+
+      const heard = firstVoice >= 0;
+      const pause = heard && questionComplete() ? QUESTION_PAUSE_SECONDS : END_PAUSE_SECONDS;
+      const done = heard ? (frames - lastVoice) >= pause * rate || (frames - firstVoice) >= maxSeconds * rate
+        : frames >= INITIAL_WAIT_SECONDS * rate;
+      return { heard, done };
+    },
+  };
+}
+
+export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS, { onSamples, questionComplete } = {}) {
   if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet || signal.aborted) {
     throw new Error('Microphone unavailable');
   }
@@ -56,18 +124,28 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     throw error;
   }
 
+  const inputRate = context.sampleRate;
+  const speech = createSpeechWindow(inputRate, maxSeconds, questionComplete);
+  const resample = onSamples && createSpeechResampler(inputRate);
   const blocks = [];
-  let samples = 0;
-  let voiceRun = 0;
+  let buffered = 0;
+  let emitted = 0;
   let heardSpeech = false;
-  let noiseFloor = .004;
-  let lastVoice = 0;
   let ended = false;
   let resolveRecording;
   const result = new Promise((resolve) => { resolveRecording = resolve; });
-  const timer = setTimeout(() => stop(), maxSeconds * 1000 + 100);
+  let timer = setTimeout(() => stop(), INITIAL_WAIT_SECONDS * 1000 + 300);
   const abort = () => stop(true);
-  const trackEnded = () => stop(true);
+
+  function flush() {
+    let pcm = resample(blocks);
+    if (!emitted) pcm = trimInitialSilence(pcm, { minRms: speech.quietSpeechLevel(), leadInSeconds: .2 });
+    pcm = pcm.subarray(0, RECORD_RATE * maxSeconds - emitted);
+    buffered = 0;
+    blocks.length = 0;
+    emitted += pcm.length;
+    if (pcm.length) onSamples(pcm);
+  }
 
   function stop(discard = false) {
     if (ended) return;
@@ -80,33 +158,32 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     source.disconnect();
     recorder.disconnect();
     mute.disconnect();
-    resolveRecording(!discard && heardSpeech ? resampleSpeech(blocks, context.sampleRate, maxSeconds) : null);
+    if (!discard && heardSpeech) {
+      if (onSamples) flush();
+      resolveRecording(onSamples ? true : resampleSpeech(blocks, inputRate, maxSeconds));
+    } else {
+      resolveRecording(null);
+    }
     blocks.length = 0;
   }
 
   signal.addEventListener('abort', abort, { once: true });
-  for (const track of stream.getAudioTracks()) track.addEventListener('ended', trackEnded, { once: true });
+  for (const track of stream.getAudioTracks()) track.addEventListener('ended', abort, { once: true });
   recorder.port.onmessage = ({ data: block }) => {
-    blocks.push(block);
-    samples += block.length;
-    let squareSum = 0;
-    for (const sample of block) squareSum += sample * sample;
-    const level = Math.sqrt(squareSum / block.length);
-    if (level >= Math.max(.008, noiseFloor * 2.25)) {
-      voiceRun += block.length;
-      if (heardSpeech || voiceRun >= context.sampleRate * .095) {
-        heardSpeech = true;
-        lastVoice = samples;
-      }
-    } else {
-      // A short tap or other isolated noise should not start the end-of-speech timer.
-      voiceRun = Math.max(0, voiceRun - block.length);
-      if (!heardSpeech) noiseFloor = .94 * noiseFloor + .06 * level;
+    const { heard, done } = speech.push(block);
+    if (heard && !heardSpeech) {
+      heardSpeech = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => stop(), maxSeconds * 1000 + 300);
     }
-    const elapsed = samples / context.sampleRate;
-    const quiet = (samples - lastVoice) / context.sampleRate;
-    if (elapsed >= maxSeconds || (heardSpeech && quiet >= END_PAUSE_SECONDS) ||
-        (!heardSpeech && elapsed >= INITIAL_WAIT_SECONDS)) stop();
+    blocks.push(block);
+    buffered += block.length;
+    // Preserve the beginning of quiet syllables before the microphone gate opens.
+    if (!heardSpeech && buffered - blocks[0].length >= inputRate * LEAD_IN_SECONDS) {
+      buffered -= blocks.shift().length;
+    }
+    if (onSamples && heardSpeech && buffered >= inputRate * STREAM_BATCH_SECONDS) flush();
+    if (done || emitted >= RECORD_RATE * maxSeconds) stop();
   };
   if (signal.aborted) abort();
   return { result };

@@ -2,8 +2,8 @@ import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
 } from './open-chat-turn.js?v=8';
-import { recordSpeech } from './voice-recorder.js?v=7';
-import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=7';
+import { recordSpeech } from './voice-recorder.js?v=8';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=8';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
 
@@ -44,6 +44,7 @@ const errors = {
 };
 const initialPrompt = '點一下，看到「我在聽」再說話。';
 const choosePrompt = '還想聊，點嘴巴或選一個問題。';
+const retryPrompt = '剛才沒聽清楚。可以再說一次。';
 const localVoiceError = '語音辨識暫時開不起來。可以點一個問題。';
 const micMessage = '麥克風沒開啟。可以點一個問題，或在 Safari 允許麥克風後再試。';
 const replayPrompt = '聲音暫時沒播出。可以從更多選項重聽。';
@@ -74,7 +75,8 @@ const playbackNotice = (response) => hasAudio(response) ? replayPrompt : silentR
 function showCopy() {
   const message = status.textContent;
   const notice = phase === 'idle' && message && message !== initialPrompt && message !== choosePrompt;
-  status.classList.toggle('sr-only', !notice && !(captionsShown && phase === 'waiting'));
+  const showPreview = phase === 'waiting' && (voiceRoute === OPEN_ROUTE || captionsShown);
+  status.classList.toggle('sr-only', !notice && !showPreview && message !== retryPrompt);
   const needText = phase === 'idle' && [replayPrompt, silentReply, sessionEnded].includes(message);
   reply.classList.toggle('sr-only', !needText && !(captionsShown && phase === 'speaking'));
 }
@@ -84,8 +86,10 @@ function showPhase(next, message, offerTopics = false) {
   voicePanel.dataset.phase = next;
   status.textContent = message;
   const busy = next !== 'idle';
-  mouth.disabled = startChat.disabled = busy || budgetDepleted;
-  talkLabel.textContent = talkLabels[next] ?? '準備中…';
+  const canRepeat = next === 'waiting' && voiceRoute === OPEN_ROUTE;
+  mouth.disabled = busy || budgetDepleted;
+  startChat.disabled = (busy && !canRepeat) || budgetDepleted;
+  talkLabel.textContent = canRepeat ? '重說這句' : (talkLabels[next] ?? '準備中…');
   endChat.hidden = !chatActive;
   listenAgain.hidden = !hasAudio(lastReply);
   listenAgain.disabled = busy && next !== 'recording';
@@ -147,6 +151,20 @@ function getReady() {
   return readiness;
 }
 
+function warmQuestionListener(route) {
+  if (route !== OPEN_ROUTE || speechListener || document.hidden || budgetDepleted) return;
+  try {
+    const listener = createQuestionListener();
+    speechListener = listener;
+    void listener.ready.catch(() => {
+      if (speechListener === listener) {
+        listener.dispose();
+        speechListener = null;
+      }
+    });
+  } catch { /* The talk button retries preparation if the browser cannot prewarm it. */ }
+}
+
 async function postTurn(route, turn, signal) {
   const response = await fetch(`${api}${route}/turn`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -167,6 +185,9 @@ roomStill.addEventListener('load', showChatRoomStill);
 function observeRoom() {
   const state = body.dataset.visitState;
   if (state === 'playing' || state === 'ended') void mouthMotion.prepare();
+  if (state === 'playing') void getReady().then((route) => {
+    if (body.dataset.visitState === 'playing') warmQuestionListener(route);
+  });
   const next = state === 'ended';
   if (next === inRoom) return;
   inRoom = next;
@@ -181,6 +202,7 @@ function observeRoom() {
   roomActions.append(replayGreeting, returnVillage);
   showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
   getReady().then((ready) => {
+    if (inRoom) warmQuestionListener(ready);
     if (!ready && inRoom && phase === 'idle' && !chatActive && !budgetDepleted) {
       showPhase('idle', errors.voice_unavailable);
     }
@@ -274,22 +296,31 @@ async function listenForSpeech(context, signal, openChat) {
     showPhase('opening', '正在開啟麥克風…');
     throw new Error('microphone');
   }
-  if (!speechListener) {
-    showPhase('loading', '第一次要準備一下語音，請稍等。');
-    speechListener = openChat ? createQuestionListener() : createTopicListener();
-  }
-  const listener = speechListener;
+  showPhase('loading', '正在準備語音…');
+  const listener = speechListener ??= openChat ? createQuestionListener() : createTopicListener();
   await listener.ready;
   if (signal.aborted) return null;
 
-  showPhase('opening', '正在開啟麥克風…');
-  const capture = await recordSpeech(context, signal, openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined);
-  if (signal.aborted) return null;
-  showPhase('recording', '我在聽。說完停一下就好。');
-  const samples = await capture.result;
-  if (signal.aborted || !samples) return null;
-  showPhase('recognizing', '爺爺聽聽看…');
-  return listener.listen(samples, recentTopics);
+  const streaming = openChat ? { onSamples: listener.append, questionComplete: listener.questionComplete } : undefined;
+  const maxSeconds = openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined;
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      listener.reset?.();
+      showPhase('opening', '正在開啟麥克風…');
+      const capture = await recordSpeech(context, signal, maxSeconds, streaming);
+      if (signal.aborted) return null;
+      showPhase('recording', attempt ? retryPrompt : '我在聽。說完停一下就好。');
+      const recorded = await capture.result;
+      if (signal.aborted || !recorded) return null;
+      showPhase('recognizing', '正在辨識…');
+      if (!openChat) return await listener.listen(recorded, recentTopics);
+      const text = await listener.finish();
+      if (signal.aborted || /[\p{L}\p{Nd}]/u.test(text)) return text;
+    }
+    return null;
+  } finally {
+    listener.reset?.();
+  }
 }
 
 async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
@@ -323,8 +354,8 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
         return;
       }
       turn = { question: question.text, history: recentQuestions };
-      const preview = Array.from(question.text).slice(0, 56).join('');
-      acknowledged = `我聽到「${preview}${preview === question.text ? '' : '…'}」。老公公想一想…`;
+      const preview = Array.from(question.text).slice(0, 44).join('');
+      acknowledged = `我聽到「${preview}${preview === question.text ? '' : '…'}」`;
     } else if (isTopic(heard)) {
       turn = { topic: heard, recent: recentTopics };
       acknowledged = chosenTopic ? '聖誕老公公想一想…' : `聽到「${TOPIC_LABELS[heard]}」，爺爺想一想…`;
@@ -378,7 +409,10 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
 }
 
 mouth.addEventListener('click', () => { void doTurn(); });
-startChat.addEventListener('click', () => { void doTurn(); });
+startChat.addEventListener('click', () => {
+  if (phase === 'waiting' && voiceRoute === OPEN_ROUTE) cancelTurn();
+  void doTurn();
+});
 topicChoices.addEventListener('click', ({ target }) => {
   const topic = target.closest('button')?.dataset.santaTopic;
   if (isTopic(topic)) void doTurn({ topic });

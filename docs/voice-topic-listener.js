@@ -1,9 +1,18 @@
 import { heardTopic } from './voice-keywords.js?v=6';
 
-function createListener(url, loadTimeout, decodeTimeout, result) {
+export function repairStoryWords(text) {
+  return text.replace(/小[莱來来]姆/gu, '小萊姆')
+    .replace(/[聖圣][誕诞旦]老公公/gu, '聖誕老公公')
+    .replace(/[迷糜]鹿/gu, '麋鹿')
+    .replace(/迷路(?=[們们]|的鹿角|[會会]拉雪橇|在[冬夏](?:天|季)(?:都|通常)?吃)/gu, '麋鹿');
+}
+
+function createListener(url, loadTimeout, decodeTimeout, result, streaming = false) {
   const worker = new Worker(url, { type: 'module' });
   let pending = null;
   let disposed = false;
+  let draft = '';
+  let utterance = 0;
 
   function dispose() {
     if (disposed) return;
@@ -26,18 +35,39 @@ function createListener(url, loadTimeout, decodeTimeout, result) {
   }
 
   worker.onmessage = ({ data }) => {
-    if (data.ok) pending?.resolve(data);
+    if (typeof data.draft === 'string') {
+      if (data.utterance === utterance) draft = data.draft;
+    } else if (data.ok) pending?.resolve(data);
     else dispose();
   };
   worker.onerror = worker.onmessageerror = dispose;
 
-  return {
+  const listener = {
     ready: request({ type: 'prepare' }, loadTimeout),
     async listen(samples, recent) {
       const data = await request({ type: 'detect', samples }, decodeTimeout, [samples.buffer]);
       return result(data, recent);
     },
     dispose,
+  };
+  if (!streaming) return listener;
+
+  function send(data, transfer) {
+    if (disposed) return;
+    try { worker.postMessage(data, transfer); }
+    catch { dispose(); }
+  }
+
+  return {
+    ...listener,
+    append(samples) { send({ type: 'append', samples, utterance }, [samples.buffer]); },
+    questionComplete() { return /[嗎吗呢][。？！!?]*$/u.test(draft); },
+    async finish() { return result(await request({ type: 'finish' }, decodeTimeout)); },
+    reset() {
+      draft = '';
+      utterance++;
+      send({ type: 'reset' }, []);
+    },
   };
 }
 
@@ -47,6 +77,6 @@ export function createTopicListener() {
 }
 
 export function createQuestionListener() {
-  return createListener(new URL('./voice-open-worker.js?v=7', import.meta.url), 80_000, 18_000,
-    (data) => data.text);
+  return createListener(new URL('./voice-open-worker.js?v=8', import.meta.url), 80_000, 18_000,
+    (data) => repairStoryWords(data.text), true);
 }

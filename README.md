@@ -20,7 +20,7 @@
 
 Cloudflare Worker 檢查輸入後，為每輪開啟一個短暫的 `gpt-live-1.1` 語音工作階段，由 Cedar 聲線答覆。工作階段收到辨識文字和伺服器產生的靜音訊號，麥克風錄音留在裝置。語音通過文字審核才送回瀏覽器。如果語音暫時無法播放，會顯示回答文字。自由問答使用 `/open-chat/status` 和 `/open-chat/turn`，由 `OPEN_CHAT_ENABLED` 啟用。`/public-voice` 供固定話題模式使用。 [GPT-Live-1.1 文件](https://developers.openai.com/api/docs/models/gpt-live-1.1)
 
-語音聊天需要 HTTPS、支援 WebAssembly SIMD 與 AudioWorklet 的瀏覽器，以及麥克風權限。完整華語辨識器和模型合計約 40 MB，由同一網站提供，首次開始聊天才載入。 [辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
+語音聊天需要 HTTPS、支援 WebAssembly SIMD 與 AudioWorklet 的瀏覽器，以及麥克風權限。祝福播放時會先準備同一網站提供的約 40 MB 華語辨識器與模型。訪客開始聊天後，裝置一邊收音一邊辨識，依句尾線索與停頓判斷何時送出。回話前會顯示聽到的文字，可點「重說這句」重新錄音。 [辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 
 ## 部署與啟用
 

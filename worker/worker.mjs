@@ -88,19 +88,27 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       }
 
       const id = crypto.randomUUID();
+      const timings = [];
+      const onTiming = (name, since) => timings.push(`${name};dur=${Math.round(performance.now() - since)}`);
       try {
         const { success } = await env.VOICE_RATE_LIMITER.limit({
           key: request.headers.get('CF-Connecting-IP') || 'unidentified',
         });
         if (!success) return json({ error: 'rate_limit' }, 429);
+        const reserveAt = performance.now();
         const reserved = await budgetRequest(env, 'reserve', id, TURN_RESERVATION);
+        onTiming('budget-reserve', reserveAt);
         if (reserved.status === 409) return json({ error: 'budget_limit' }, 429);
         if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
 
         const respond = openChat ? runOpenConversation : runConversation;
-        const { cost, ...result } = await respond({ apiKey, ...turn, fetchImpl });
+        const { cost, ...result } = await respond({ apiKey, ...turn, fetchImpl, onTiming });
+        const settleAt = performance.now();
         const settled = await budgetRequest(env, 'settle', id, cost);
+        onTiming('budget-settle', settleAt);
         if (!settled.ok) return json({ error: 'budget_unavailable' }, 503);
+        headers['Server-Timing'] = timings.join(', ');
+        headers['Access-Control-Expose-Headers'] = 'Server-Timing';
         return json(result);
       } catch {
         // Any uncertain provider usage keeps the original reservation. Never retry a paid request automatically.

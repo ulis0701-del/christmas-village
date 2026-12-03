@@ -11,6 +11,14 @@ const FINALIZE_MS = 2_000;
 const MAX_AUDIO_BYTES = (TURN_MS + FINALIZE_MS) * BYTES_PER_MS;
 const QUIET_FRAME = toBase64(new Uint8Array(FRAME_MS * BYTES_PER_MS));
 const AUDIBLE_LEVEL = 260;
+const SHORT_TAIL_MS = 600;
+const SENTENCE_TAIL_MS = 850;
+const OTHER_TAIL_MS = 1_250;
+const TRANSCRIPT_STABLE_MS = 400;
+const PHRASE_PAUSE_MS = 340;
+const SENTENCE_END = /[。！？.!?][」』）”’"')]*\s*$/u;
+const ONE_SENTENCE = /^[^。！？.!?]+[。！？.!?][」』）”’"')]*\s*$/u;
+const SPOKEN_TEXT = /[^\p{P}\p{Z}\s]/u;
 const ACTIVE_RATE_PER_MINUTE = 50_000; // USD $0.05, in microdollars.
 const RESERVED_SECONDS = (TURN_MS + FINALIZE_MS) / 1_000 + 3;
 const costFor = (seconds) => Math.ceil(seconds * ACTIVE_RATE_PER_MINUTE / 60);
@@ -23,7 +31,8 @@ export function liveMessage(role, text) {
   };
 }
 
-export async function speakWithLive(send, { instructions, input }) {
+export async function speakWithLive(send, { instructions, input, onTiming, onTranscriptReady }) {
+  const connectAt = performance.now();
   const controller = new AbortController();
   const connectTimer = setTimeout(() => controller.abort(), 9_000);
   let upgrade;
@@ -33,24 +42,31 @@ export async function speakWithLive(send, { instructions, input }) {
     });
   } finally {
     clearTimeout(connectTimer);
+    onTiming?.('live-connect', connectAt);
   }
   const socket = upgrade.webSocket;
   if (upgrade.status !== 101 || !socket) throw new Error('GPT-Live connection failed');
 
   return new Promise((resolve, reject) => {
+    const handshakeAt = performance.now();
     const pcm = new Uint8Array(MAX_AUDIO_BYTES);
     let written = 0;
     let firstVoice = -1;
     let endVoice = 0;
     let transcript = '';
-    let started = false;
+    let lastTextByte = 0;
+    let lastTextEnd = 0;
+    let timedTranscript = true;
+    let awaitingWords = false;
+    let startedAt;
+    let closingAt;
     let closing = false;
     let complete = false;
     let ended = false;
     let tick;
     let closeTimer;
     const deadline = setTimeout(() => {
-      if (!started) finish(new Error('GPT-Live startup timed out'));
+      if (startedAt === undefined) finish(new Error('GPT-Live startup timed out'));
       else requestClose(false);
     }, TURN_MS);
 
@@ -60,19 +76,20 @@ export async function speakWithLive(send, { instructions, input }) {
       clearTimeout(deadline);
       clearTimeout(closeTimer);
       clearInterval(tick);
+      if (closingAt !== undefined) onTiming?.('live-finalize', closingAt);
       try { socket.close(1000, 'Voice turn finished'); } catch { /* Transport already closed. */ }
       if (error) reject(error);
       else resolve(result);
     }
 
-    function collected(seconds, blocked = false) {
+    function collected(seconds, blocked = false, finalized = false) {
       const cost = Number.isFinite(seconds) && seconds >= 0 && seconds <= RESERVED_SECONDS
         ? costFor(seconds) : TURN_RESERVATION;
       if (!complete || blocked) return { cost, transcript: '', audio: null, blocked };
       const begin = Math.max(0, firstVoice - 120 * BYTES_PER_MS);
       const end = Math.min(written, endVoice + 220 * BYTES_PER_MS);
       return {
-        cost, transcript, blocked,
+        cost, transcript, blocked, finalized,
         audio: firstVoice < 0 ? null : toBase64(wavFromPcm(pcm.subarray(begin, end), RATE)),
       };
     }
@@ -81,13 +98,16 @@ export async function speakWithLive(send, { instructions, input }) {
       socket.send(JSON.stringify(event));
     }
 
-    function requestClose(hasCompleteReply) {
+    function requestClose(hasCompleteReply, reviewEarly = false) {
       if (closing || ended) return;
       closing = true;
       complete = hasCompleteReply;
       clearTimeout(deadline);
       clearInterval(tick);
+      closingAt = performance.now();
+      if (startedAt !== undefined) onTiming?.('live-output', startedAt);
       closeTimer = setTimeout(() => finish(null, collected()), FINALIZE_MS);
+      if (reviewEarly) onTranscriptReady?.(transcript);
       try { sendEvent({ type: 'session.close' }); } catch { finish(null, collected()); }
     }
 
@@ -107,14 +127,58 @@ export async function speakWithLive(send, { instructions, input }) {
       pcm.set(chunk, written);
       const samples = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
       for (let i = 0; i < chunk.length; i += SAMPLE_BYTES) {
-        if (Math.abs(samples.getInt16(i, true)) >= AUDIBLE_LEVEL) {
-          if (firstVoice < 0) firstVoice = written + i;
-          endVoice = written + i + SAMPLE_BYTES;
+        if (Math.abs(samples.getInt16(i, true)) < AUDIBLE_LEVEL) continue;
+        const offset = written + i;
+        if (firstVoice < 0) {
+          firstVoice = offset;
+          if (startedAt !== undefined) onTiming?.('live-first-voice', startedAt);
+        } else if (offset - endVoice >= PHRASE_PAUSE_MS * BYTES_PER_MS &&
+                   offset - lastTextByte >= TRANSCRIPT_STABLE_MS * BYTES_PER_MS && SENTENCE_END.test(transcript)) {
+          awaitingWords = true;
         }
+        if (closing) complete = false;
+        endVoice = offset + SAMPLE_BYTES;
       }
       written += chunk.length;
-      const tailMs = /[。！？.!?]\s*$/u.test(transcript) ? 850 : 1_250;
-      if (firstVoice >= 0 && written - endVoice >= tailMs * BYTES_PER_MS) requestClose(true);
+      considerClose();
+    }
+
+    function collectTranscript({ delta, start_ms: start, end_ms: end }) {
+      if (typeof delta !== 'string') throw new Error('Invalid GPT-Live transcript delta');
+      transcript += delta;
+      if (transcript.length > 512) {
+        complete = false;
+        requestClose(false);
+        return;
+      }
+      if (!delta.trim()) return;
+      lastTextByte = written;
+      timedTranscript &&= Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+        start >= 0 && end >= start && end >= lastTextEnd;
+      if (timedTranscript) lastTextEnd = end;
+      if (SPOKEN_TEXT.test(delta)) {
+        awaitingWords = false;
+        if (closing) complete = false;
+      }
+    }
+
+    function considerClose() {
+      if (closing || firstVoice < 0) return;
+      const quietMs = (written - endVoice) / BYTES_PER_MS;
+      if (awaitingWords) {
+        if (quietMs >= OTHER_TAIL_MS) requestClose(false);
+        return;
+      }
+
+      // Primary WebSocket PCM has no session timestamps or done event. Establish
+      // silence in the audio stream and caption stability on the received PCM clock.
+      const punctuated = SENTENCE_END.test(transcript);
+      const stable = written - lastTextByte >= TRANSCRIPT_STABLE_MS * BYTES_PER_MS;
+      const stableSentence = punctuated && timedTranscript && stable &&
+        ONE_SENTENCE.test(transcript) && SPOKEN_TEXT.test(transcript);
+      let tailMs = punctuated ? SENTENCE_TAIL_MS : OTHER_TAIL_MS;
+      if (stableSentence) tailMs = SHORT_TAIL_MS;
+      if (quietMs >= tailMs && stable) requestClose(true, stableSentence);
     }
 
     socket.addEventListener('message', ({ data }) => {
@@ -123,11 +187,12 @@ export async function speakWithLive(send, { instructions, input }) {
         const event = JSON.parse(data);
         switch (event.type) {
           case 'session.started':
-            if (started) break;
+            if (startedAt !== undefined) break;
             if (event.session?.model !== MODEL || event.session?.audio?.output?.voice !== VOICE) {
               throw new Error('Unexpected GPT-Live model or voice');
             }
-            started = true;
+            startedAt = performance.now();
+            onTiming?.('live-start', handshakeAt);
             tick = setInterval(clockVoice, FRAME_MS);
             clockVoice();
             break;
@@ -135,11 +200,10 @@ export async function speakWithLive(send, { instructions, input }) {
             if (!closing || complete) collectAudio(event.delta);
             break;
           case 'session.output_transcript.delta':
-            transcript += event.delta;
-            if (transcript.length > 512) requestClose(false);
+            collectTranscript(event);
             break;
           case 'session.closed':
-            finish(null, collected(event.usage?.seconds, event.reason === 'content'));
+            finish(null, collected(event.usage?.seconds, event.reason === 'content', event.reason === 'close_requested'));
             break;
           case 'error':
             throw new Error('GPT-Live event rejected');

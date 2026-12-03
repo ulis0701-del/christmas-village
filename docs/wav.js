@@ -1,10 +1,10 @@
 export const RECORD_RATE = 16_000;
 export const MAX_RECORD_SECONDS = 10;
 const frameSamples = RECORD_RATE / 100;
-const leadInSamples = RECORD_RATE * .15;
-const onsetEnergy = frameSamples * .009 ** 2;
 
-export function trimInitialSilence(samples) {
+export function trimInitialSilence(samples, { minRms = .009, leadInSeconds = .15 } = {}) {
+  const leadInSamples = Math.round(RECORD_RATE * leadInSeconds);
+  const onsetEnergy = frameSamples * minRms ** 2;
   // Retain a short lead-in for soft sounds at the start of the question.
   for (let start = 0; start + frameSamples <= samples.length; start += frameSamples) {
     let energy = 0;
