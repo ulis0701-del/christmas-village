@@ -42,7 +42,9 @@ function ledger(total = 0) {
   return { budget, binding, stub };
 }
 
-function providerFixture({ flaggedInput = false, flaggedOutput = false, incorrectAudio = false, outage = false, noChatText = false } = {}) {
+function providerFixture({
+  flaggedInput = false, flaggedOutput = false, incorrectAudio = false, outage = false, noChatText = false, replyText = SANTA,
+} = {}) {
   const calls = [];
   let capturedRequest;
   function fakeVoice() {
@@ -79,7 +81,7 @@ function providerFixture({ flaggedInput = false, flaggedOutput = false, incorrec
       if (outage) return new Response(null, { status: 502 });
       return Response.json({
         status: 'completed', usage: { input_tokens: 378, output_tokens: 31 },
-        output: noChatText ? [] : [{ type: 'message', content: [{ type: 'output_text', text: SANTA }] }],
+        output: noChatText ? [] : [{ type: 'message', content: [{ type: 'output_text', text: replyText }] }],
       });
     }
     if (path.endsWith('/realtime')) {
@@ -325,6 +327,19 @@ test('free chat stops for a grown-up when the question is flagged, before genera
   assert.equal(result.endSession, true);
   assert.match(result.reply, /大人/);
   assert.deepEqual(app.fixture.calls, ['/v1/moderations', '/v1/realtime']);
+});
+
+test('free chat can describe the fictional North Pole home without redacting the answer', async () => {
+  const app = setup({ openChat: true, replyText: '我住在北極喔！那裡到處都是雪。' });
+  const question = '老公公你住在哪裡？';
+  const answer = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
+  assert.equal(answer.status, 200);
+  const { reply, audio } = await answer.json();
+  assert.match(reply, /北極/);
+  assert.doesNotMatch(reply, /省略/);
+  assert.ok(audio);
+  const followUp = await app.request(OPEN_CHAT_PATH, { body: { question: '那裡冷嗎？', history: [{ question, reply }] } });
+  assert.equal(followUp.status, 200);
 });
 
 test('free questions and fixed topics reserve against the same budget', async () => {
