@@ -9,8 +9,9 @@ import { createMouthAnimator } from './santa-mouth.js?v=1';
 
 const body = document.body;
 const visit = document.getElementById('visit');
+const roomStill = document.getElementById('visit-room-still');
 const mouth = document.getElementById('santa-mouth');
-const mouthMotion = createMouthAnimator(document.getElementById('santa-mouth-motion'), document.getElementById('visit-room-still'));
+const mouthMotion = createMouthAnimator(document.getElementById('santa-mouth-motion'), roomStill);
 const startChat = document.getElementById('santa-start-chat');
 const talkLabel = document.getElementById('santa-talk-label');
 const voicePanel = document.getElementById('santa-voice-panel');
@@ -150,6 +151,13 @@ async function postTurn(route, turn, signal) {
   return data;
 }
 
+function showChatRoomStill() {
+  // The player retains the final video frame. The mouth poses are aligned to its matching portrait.
+  if (inRoom && roomStill.complete && roomStill.naturalWidth > 0) roomStill.hidden = false;
+}
+
+roomStill.addEventListener('load', showChatRoomStill);
+
 function observeRoom() {
   const state = body.dataset.visitState;
   if (state === 'playing' || state === 'ended') void mouthMotion.prepare();
@@ -163,6 +171,7 @@ function observeRoom() {
     clearSession();
     return;
   }
+  showChatRoomStill();
   roomActions.append(replayGreeting, returnVillage);
   showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
   getReady().then((ready) => {
