@@ -10,6 +10,13 @@
     "SITE_ORIGIN": "https://ulis0701-del.github.io",
     "TOPIC_VOICE_ENABLED": "true"
   },
+  "ratelimits": [
+    {
+      "name": "VOICE_RATE_LIMITER",
+      "namespace_id": "573021915",
+      "simple": { "limit": 15, "period": 60 }
+    }
+  ],
   "durable_objects": {
     "bindings": [{ "name": "BUDGET", "class_name": "SantaBudget" }]
   },

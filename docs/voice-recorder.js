@@ -1,6 +1,8 @@
 import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js';
 
 const worklets = new WeakMap();
+const INITIAL_WAIT_SECONDS = 7;
+const END_PAUSE_SECONDS = 1.45;
 
 export function resampleSpeech(blocks, inputRate) {
   const source = new Float32Array(blocks.reduce((size, chunk) => size + chunk.length, 0));
@@ -34,7 +36,7 @@ export async function recordSpeech(context, signal) {
   }
 
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false,
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
   });
   const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
   let source, recorder, mute;
@@ -56,7 +58,9 @@ export async function recordSpeech(context, signal) {
 
   const blocks = [];
   let samples = 0;
-  let speechSamples = 0;
+  let voiceRun = 0;
+  let heardSpeech = false;
+  let noiseFloor = .004;
   let lastVoice = 0;
   let ended = false;
   let resolveRecording;
@@ -76,8 +80,7 @@ export async function recordSpeech(context, signal) {
     source.disconnect();
     recorder.disconnect();
     mute.disconnect();
-    const heard = !discard && speechSamples >= context.sampleRate * .09;
-    resolveRecording(heard ? resampleSpeech(blocks, context.sampleRate) : null);
+    resolveRecording(!discard && heardSpeech ? resampleSpeech(blocks, context.sampleRate) : null);
     blocks.length = 0;
   }
 
@@ -88,15 +91,23 @@ export async function recordSpeech(context, signal) {
     samples += block.length;
     let squareSum = 0;
     for (const sample of block) squareSum += sample * sample;
-    if (Math.sqrt(squareSum / block.length) >= .017) {
-      speechSamples += block.length;
-      lastVoice = samples;
+    const level = Math.sqrt(squareSum / block.length);
+    if (level >= Math.max(.008, noiseFloor * 2.25)) {
+      voiceRun += block.length;
+      if (heardSpeech || voiceRun >= context.sampleRate * .095) {
+        heardSpeech = true;
+        lastVoice = samples;
+      }
+    } else {
+      // A short tap or other isolated noise should not start the end-of-speech timer.
+      voiceRun = Math.max(0, voiceRun - block.length);
+      if (!heardSpeech) noiseFloor = .94 * noiseFloor + .06 * level;
     }
     const elapsed = samples / context.sampleRate;
     const quiet = (samples - lastVoice) / context.sampleRate;
-    if (elapsed >= MAX_RECORD_SECONDS || (speechSamples >= context.sampleRate * .09 && quiet >= 1.05) ||
-        (speechSamples < context.sampleRate * .09 && elapsed >= 4.5)) stop();
+    if (elapsed >= MAX_RECORD_SECONDS || (heardSpeech && quiet >= END_PAUSE_SECONDS) ||
+        (!heardSpeech && elapsed >= INITIAL_WAIT_SECONDS)) stop();
   };
   if (signal.aborted) abort();
-  return { result, stop };
+  return { result };
 }

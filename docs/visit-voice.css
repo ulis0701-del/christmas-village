@@ -20,12 +20,11 @@
   box-shadow: 0 0 18px rgba(255, 214, 130, .55);
 }
 
-.santa-mouth[aria-pressed="true"] {
-  border: 2px solid #f9bd67;
-  box-shadow: 0 0 17px rgba(255, 189, 92, .59);
-}
-
 .santa-mouth:disabled { border-color: transparent; cursor: default; }
+.santa-mouth[data-listening="true"] {
+  border: 2px solid #f9bd67;
+  box-shadow: 0 0 16px rgba(255, 189, 92, .5);
+}
 
 .santa-subtitle,
 .santa-voice-panel {
@@ -47,52 +46,69 @@
   line-height: 1.5;
 }
 
-.santa-voice-panel { bottom: max(12px, 10%); }
+.santa-voice-panel {
+  z-index: 8;
+  bottom: max(12px, 10%);
+  width: min(96%, 31rem);
+  max-width: none;
+  padding: .55rem clamp(.4rem, 2vw, .85rem);
+}
 .santa-voice-panel[data-phase="recording"] { border-color: #ffc66e; }
 .santa-voice-panel p { margin: 0; }
+.santa-voice-note { color: #f0d7b5; font-size: .76rem; }
 .santa-reply:not(:empty) { margin-bottom: .3rem; font-weight: 650; }
-.santa-voice-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .35rem .65rem; }
-
+.santa-voice-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 1.5fr) minmax(0, 1fr);
+  align-items: center;
+  gap: .3rem;
+  margin-top: .4rem;
+}
+.santa-topic-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .35rem;
+  margin-top: .4rem;
+}
 .santa-voice-controls button,
-.santa-consent button {
+.santa-topic-choices button {
   min-height: 44px;
-  padding: .45rem .75rem;
+  padding: .4rem .5rem;
   border: 1px solid #9b7852;
   border-radius: .55rem;
   color: #fff4df;
   background: #452b29;
   font: inherit;
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
-
-.santa-consent {
-  width: min(92vw, 32rem);
-  max-height: 88vh;
-  padding: 1.3rem;
-  border: 1px solid #bf9663;
-  border-radius: 1.05rem;
-  color: #fff2db;
-  background: #271d20;
-  line-height: 1.65;
+.santa-voice-controls button { grid-row: 1; }
+#santa-play-reply { grid-column: 1; }
+#santa-stop-chat { grid-column: 3; }
+#santa-start-chat {
+  grid-column: 2;
+  min-height: 48px;
+  color: #2e1e17;
+  background: #ffd389;
+  font-weight: 750;
 }
-
-.santa-consent::backdrop { background: rgba(16, 16, 23, .67); }
-.santa-consent h1 { margin: 0; font-size: 1.35rem; }
-.santa-consent input {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  padding: .48rem .7rem;
-  border: 1px solid #a2866e;
-  border-radius: .45rem;
-  color: #271d20;
-  background: #fbf1dd;
-  font: inherit;
+#santa-start-chat:disabled {
+  color: #fff2dc;
+  background: #654936;
+  cursor: default;
 }
-
-.santa-consent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
-.santa-consent button[type="submit"] { background: #7a342b; }
-.santa-consent button:disabled { opacity: .65; cursor: wait; }
+.santa-voice-panel[data-phase="recording"] #santa-start-chat:disabled {
+  color: #2e1e17;
+  background: #ffd389;
+}
+.santa-voice-controls button:focus-visible,
+.santa-topic-choices button:focus-visible {
+  outline: 2px solid #fff2ce;
+  outline-offset: 2px;
+}
 
 @media (orientation: landscape) and (max-height: 550px) {
   .santa-voice-panel { bottom: 16%; }

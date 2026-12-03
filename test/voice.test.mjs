@@ -8,12 +8,11 @@ import * as capture from '../docs/voice-recorder.js';
 import { heardTopic } from '../docs/voice-keywords.js';
 
 const ORIGIN = 'https://ulis0701-del.github.io';
-const TEST_CODE = 'fixture-family-code-for-local-tests';
 const TEST_KEY = 'fixture-provider-key-for-local-tests';
 const SANTA = '你喜歡麋鹿呀。牠的腳印像什麼呢？';
 const samples48k = Float32Array.from({ length: 48_000 }, (_, i) => Math.sin(i * 0.04) * 0.15);
 const captured = toBase64(new Uint8Array(16_000));
-const TOPIC_PATH = 'topics/turn';
+const TOPIC_PATH = 'public-voice/turn';
 const FIRST_TOPIC = { topic: 'reindeer', recent: [] };
 
 function ledger(total = 0) {
@@ -94,15 +93,22 @@ function setup(options = {}) {
   const book = ledger(options.total);
   const fixture = providerFixture(options);
   const handler = createWorker(fixture);
-  const env = { SITE_ORIGIN: ORIGIN, OPENAI_API_KEY: TEST_KEY, FAMILY_ACCESS_CODE: TEST_CODE,
-    OPENAI_ZDR_CONFIRMED: 'false', TOPIC_VOICE_ENABLED: options.disabled ? 'false' : 'true', BUDGET: book.binding };
-  function request(path, { method = 'POST', body = {}, code = TEST_CODE, origin = ORIGIN } = {}) {
+  const rateChecks = [];
+  const env = {
+    SITE_ORIGIN: ORIGIN, OPENAI_API_KEY: TEST_KEY,
+    TOPIC_VOICE_ENABLED: options.disabled ? 'false' : 'true', BUDGET: book.binding,
+    VOICE_RATE_LIMITER: { limit: async ({ key }) => {
+      rateChecks.push(key);
+      return { success: !options.rateLimited };
+    } },
+  };
+  function request(path, { method = 'POST', body = {}, origin = ORIGIN } = {}) {
     return handler.fetch(new Request(`https://worker.example/${path}`, {
-      method, headers: { Origin: origin, Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
+      method, headers: { Origin: origin, 'CF-Connecting-IP': '192.0.2.10', 'Content-Type': 'application/json' },
       body: ['GET', 'OPTIONS'].includes(method) ? undefined : JSON.stringify(body),
     }), env);
   }
-  return { request, book, fixture };
+  return { request, book, fixture, rateChecks };
 }
 
 test('44.1/48 kHz audio is resampled to bounded PCM for in-browser recognition', () => {
@@ -126,17 +132,19 @@ test('topic selection skips private or unknown phrases and interprets food as a 
   assert.equal(heardTopic(['句子的原文', 'constructor'], []), null);
 });
 
-test('only the local-topic client can discover the enabled family voice service', async () => {
+test('the public topic service switches on without a passcode and leaves the old routes closed', async () => {
   const locked = setup({ disabled: true });
-  assert.deepEqual(await (await locked.request('topics/status', { method: 'GET' })).json(), { available: false });
+  assert.deepEqual(await (await locked.request('public-voice/status', { method: 'GET' })).json(), { available: false });
   assert.equal((await locked.request(TOPIC_PATH, { body: FIRST_TOPIC })).status, 503);
   assert.equal(locked.fixture.calls.length, 0);
   const enabled = setup();
-  assert.deepEqual(await (await enabled.request('topics/status', { method: 'GET' })).json(), { available: true });
+  assert.deepEqual(await (await enabled.request('public-voice/status', { method: 'GET' })).json(), { available: true });
+  assert.deepEqual(await (await enabled.request('topics/status', { method: 'GET' })).json(), { available: false });
   assert.deepEqual(await (await enabled.request('status', { method: 'GET' })).json(), { available: false });
   assert.equal((await enabled.request('turn', { body: { audio: captured } })).status, 404);
   assert.equal((await enabled.request(TOPIC_PATH, { origin: 'https://else.example' })).status, 403);
-  assert.equal((await enabled.request('topics/access', { code: 'wrong' })).status, 401);
+  assert.equal((await enabled.request('topics/access')).status, 404);
+  assert.equal((await enabled.request('topics/turn', { body: FIRST_TOPIC })).status, 404);
   assert.equal(enabled.fixture.calls.length, 0);
   assert.equal(enabled.book.budget.get('total'), 0);
 });
@@ -152,10 +160,21 @@ test('recordings, quotations, unlisted topics and oversized history never reach 
     assert.equal((await app.request(TOPIC_PATH, { body })).status, 400);
   }
   assert.deepEqual(app.fixture.calls, []);
+  assert.deepEqual(app.rateChecks, []);
   assert.equal(app.book.budget.get('total'), 0);
 });
 
-test('authorized follow-ups use fixed topics with Sol Low and return moderated text and matching speech', async () => {
+test('excess public requests cannot reserve budget or reach OpenAI', async () => {
+  const app = setup({ rateLimited: true });
+  const response = await app.request(TOPIC_PATH, { body: FIRST_TOPIC });
+  assert.equal(response.status, 429);
+  assert.equal((await response.json()).error, 'rate_limit');
+  assert.deepEqual(app.rateChecks, ['192.0.2.10']);
+  assert.equal(app.book.budget.get('total'), 0);
+  assert.deepEqual(app.fixture.calls, []);
+});
+
+test('public follow-ups use fixed topics with Sol Low and return moderated text and matching speech', async () => {
   const app = setup();
   assert.equal((await app.request(TOPIC_PATH, { body: FIRST_TOPIC })).status, 200);
   const answer = await app.request(TOPIC_PATH, { body: { topic: 'reindeer_food', recent: ['reindeer'] } });

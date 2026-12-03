@@ -1,57 +1,59 @@
 import { fromBase64 } from './wav.js';
-import { recordSpeech } from './voice-recorder.js?v=3';
+import { recordSpeech } from './voice-recorder.js?v=4';
 import { createTopicListener } from './voice-topic-listener.js';
 import { isTopic, MAX_RECENT_TOPICS } from './voice-topics.js';
 
 const body = document.body;
 const visit = document.getElementById('visit');
 const mouth = document.getElementById('santa-mouth');
+const startChat = document.getElementById('santa-start-chat');
 const voicePanel = document.getElementById('santa-voice-panel');
 const status = document.getElementById('santa-voice-status');
 const reply = document.getElementById('santa-reply');
 const endChat = document.getElementById('santa-stop-chat');
 const listenAgain = document.getElementById('santa-play-reply');
+const topicChoices = document.getElementById('santa-topic-choices');
 const subtitle = document.getElementById('santa-subtitle');
-const consent = document.getElementById('santa-consent');
-const form = document.getElementById('santa-consent-form');
-const formError = document.getElementById('santa-consent-error');
-const accessInput = document.getElementById('santa-family-code');
-const approve = document.getElementById('santa-consent-submit');
 const api = document.querySelector('meta[name="santa-voice-api"]')?.content.replace(/\/$/, '');
 
 const AUDIO_LIMIT = 1_500_000;
 const errors = {
-  bad_topic: '爺爺想聽你說「麋鹿」或「雪橇」。點嘴巴再試一次。',
-  family_code: '家長通行碼不正確，請再確認。',
+  bad_topic: '爺爺剛剛沒聽清楚。可以再說一次，或選個話題。',
   budget_limit: '這個試玩版的語音對話已達使用上限，還可以再聽祝福。',
-  voice_unavailable: '語音聊天準備中，祝福可以再聽一次。',
+  rate_limit: '老公公現在有點忙，請稍等一下再說。',
+  voice_unavailable: '語音聊天暫時沒接上。等一下可以再點一次。',
 };
-const localVoiceError = '這次沒能開啟語音辨識。請家長確認 Safari 和網路後，再點一次嘴巴。';
+const initialPrompt = '點一下，看到「我在聽」再說話。';
+const choosePrompt = '還想聊，點嘴巴或選個話題。';
+const localVoiceError = '這次沒能開啟語音辨識。可以選個話題。';
+const micMessage = '麥克風沒開啟。可以選個話題，或在 Safari 允許麥克風後再試。';
+const replayPrompt = '回覆已經準備好。點「聽這句」播放。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
-let available = false;
+let readiness = null;
 let budgetDepleted = false;
 let inRoom = false;
-let familyCode = '';
+let chatActive = false;
 let phase = 'idle';
 let recentTopics = [];
 let operation = null;
-let recording = null;
 let topicListener = null;
 let audioContext = null;
 let speaker = null;
-let pendingReply = null;
+let lastReply = null;
 let greetingCues = [];
-let approval = null;
 
-function showPhase(next, message) {
+function showPhase(next, message, offerTopics = false) {
   phase = next;
   voicePanel.dataset.phase = next;
   status.textContent = message;
   const listening = next === 'recording';
-  mouth.setAttribute('aria-label', listening ? '說完了，送給聖誕老公公' : '點嘴巴跟聖誕老公公說話');
-  mouth.setAttribute('aria-pressed', String(listening));
-  mouth.disabled = ['loading', 'opening', 'recognizing', 'waiting', 'speaking'].includes(next);
-  endChat.hidden = !familyCode;
+  const busy = next !== 'idle';
+  mouth.dataset.listening = String(listening);
+  mouth.disabled = startChat.disabled = busy || budgetDepleted;
+  startChat.textContent = listening ? '我在聽' : busy ? '請等一下' : '跟老公公說話';
+  endChat.hidden = !chatActive;
+  listenAgain.hidden = busy || !lastReply;
+  topicChoices.hidden = busy || budgetDepleted || !offerTopics;
 }
 
 function stopSpeaker() {
@@ -62,26 +64,12 @@ function stopSpeaker() {
   }
 }
 
-function cancelTurn() {
+function clearSession() {
   operation?.abort();
   operation = null;
-  recording = null;
   stopSpeaker();
-  pendingReply = null;
-  listenAgain.hidden = true;
-}
-
-function closeConsent() {
-  approval?.abort();
-  if (consent.open) consent.close();
-  accessInput.value = '';
-  formError.textContent = '';
-}
-
-function clearSession() {
-  cancelTurn();
-  closeConsent();
-  familyCode = '';
+  lastReply = null;
+  chatActive = false;
   recentTopics = [];
   topicListener?.dispose();
   topicListener = null;
@@ -92,19 +80,25 @@ function clearSession() {
   }
 }
 
-async function getReady() {
-  if (!api) return false;
-  try {
-    const response = await fetch(`${api}/topics/status`, { cache: 'no-store' });
-    return response.ok && (await response.json()).available === true;
-  } catch {
-    return false;
-  }
+function getReady() {
+  if (!api) return Promise.resolve(false);
+  if (readiness) return readiness;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9_000);
+  readiness = fetch(`${api}/public-voice/status`, { cache: 'no-store', signal: controller.signal })
+    .then(async (response) => response.ok && (await response.json()).available === true)
+    .catch(() => false)
+    .finally(() => clearTimeout(timeout))
+    .then((ready) => {
+      if (!ready) readiness = null;
+      return ready;
+    });
+  return readiness;
 }
 
-async function post(path, code, bodyValue, signal) {
-  const response = await fetch(`${api}/topics/${path}`, {
-    method: 'POST', headers: { Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
+async function postTopic(bodyValue, signal) {
+  const response = await fetch(`${api}/public-voice/turn`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(bodyValue), signal,
   });
   const data = await response.json();
@@ -119,26 +113,18 @@ function observeRoom() {
   mouth.hidden = !inRoom;
   voicePanel.hidden = !inRoom;
   if (!inRoom) {
-    cancelTurn();
-    closeConsent();
-    reply.textContent = '';
-    if (body.dataset.visitState === 'exterior') clearSession();
+    clearSession();
     return;
   }
-  available = false;
-  showPhase('idle', '點聖誕老公公的嘴巴');
+  showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
   getReady().then((ready) => {
-    available = ready;
-    if (inRoom && phase === 'idle') {
-      showPhase('idle', budgetDepleted ? errors.budget_limit : ready ? '點嘴巴說一句話' : errors.voice_unavailable);
+    if (!ready && inRoom && phase === 'idle' && !chatActive && !budgetDepleted) {
+      showPhase('idle', errors.voice_unavailable);
     }
   });
 }
 
-const visitObserver = new MutationObserver(() => {
-  if (body.dataset.visitState === 'exterior' && familyCode) clearSession();
-  observeRoom();
-});
+const visitObserver = new MutationObserver(observeRoom);
 visitObserver.observe(body, { attributes: true, attributeFilter: ['data-visit-state'] });
 observeRoom();
 
@@ -156,9 +142,11 @@ fetch('assets/v9-r52/timing.json').then((response) => response.json()).then(({ c
 
 function readyAudio() {
   const Context = window.AudioContext ?? window.webkitAudioContext;
-  if (!Context) throw new Error('Missing audio context');
-  audioContext ??= new Context();
-  if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+  if (!Context) return null;
+  try {
+    audioContext ??= new Context();
+    if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+  } catch { return null; }
   return audioContext;
 }
 
@@ -196,6 +184,9 @@ async function say(response, signal) {
   if (context && typeof response.audio === 'string' && response.audio.length <= AUDIO_LIMIT) {
     try {
       const buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
+      if (!signal.aborted && context.state !== 'running') {
+        await Promise.race([context.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 600))]);
+      }
       if (signal.aborted) return false;
       if (context.state === 'running') {
         const node = context.createBufferSource();
@@ -226,9 +217,9 @@ async function say(response, signal) {
 
 async function readReply(response, controller) {
   if (controller.signal.aborted || !inRoom) return false;
+  lastReply = response;
   showPhase('speaking', '聖誕老公公正在說話');
   reply.textContent = response.reply;
-  listenAgain.hidden = true;
   const spoken = await say(response, controller.signal);
   if (controller.signal.aborted || !inRoom) return false;
   if (response.endSession) {
@@ -237,155 +228,120 @@ async function readReply(response, controller) {
     showPhase('idle', '請家長一起來看看');
     return false;
   }
-  pendingReply = spoken ? null : response;
-  listenAgain.hidden = spoken;
-  showPhase('idle', '想再聊，點一下嘴巴');
   return spoken;
 }
 
-async function doTurn(automatic = false) {
-  cancelTurn();
+async function listenForTopic(context, signal) {
+  if (!context) {
+    showPhase('opening', '正在開啟麥克風…');
+    throw new Error('microphone');
+  }
+  if (!topicListener) {
+    showPhase('loading', '第一次要準備一下語音，請稍等。');
+    topicListener = createTopicListener();
+  }
+  const listener = topicListener;
+  await listener.ready;
+  if (signal.aborted) return null;
+
+  showPhase('opening', '正在開啟麥克風…');
+  const capture = await recordSpeech(context, signal);
+  if (signal.aborted) return null;
+  showPhase('recording', '我在聽。說完停一下就好。');
+  const samples = await capture.result;
+  if (signal.aborted || !samples) return null;
+  showPhase('recognizing', '爺爺聽聽看…');
+  return listener.listen(samples, recentTopics);
+}
+
+async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
+  if (!inRoom || operation || budgetDepleted) return;
+  chatActive = true;
   if (!automatic) reply.textContent = '';
   operation = new AbortController();
   const controller = operation;
+  showPhase('checking', '正在準備聊天…');
+  // Unlock playback in the touch handler before any network or model work.
+  const context = readyAudio();
   let continueChat = false;
   try {
-    showPhase('opening', '正在開啟麥克風…');
-    const capture = await recordSpeech(readyAudio(), controller.signal);
+    if (!await getReady()) throw new Error('voice_unavailable');
     if (controller.signal.aborted) return;
-    recording = capture;
-    showPhase('recording', '我在聽。說完停一下，或再點嘴巴');
-    const samples = await capture.result;
-    if (recording === capture) recording = null;
-    if (controller.signal.aborted) return;
-    showPhase('recognizing', '爺爺聽聽看…');
-    const topic = samples ? await topicListener.listen(samples, recentTopics) : null;
+    const topic = chosenTopic ?? await listenForTopic(context, controller.signal);
     if (controller.signal.aborted) return;
     if (!isTopic(topic)) {
-      showPhase('idle', errors.bad_topic);
+      showPhase('idle', errors.bad_topic, true);
       return;
     }
     reply.textContent = '';
     showPhase('waiting', '聖誕老公公想一想…');
     const timeout = setTimeout(() => controller.abort('timeout'), 48_000);
     let response;
-    try { response = await post('turn', familyCode, { topic, recent: recentTopics }, controller.signal); }
+    try { response = await postTopic({ topic, recent: recentTopics }, controller.signal); }
     finally { clearTimeout(timeout); }
     if (controller.signal.aborted) return;
     if (typeof response.reply !== 'string' || !response.reply) throw new Error('network');
     recentTopics = [...recentTopics, topic].slice(-MAX_RECENT_TOPICS);
-    continueChat = await readReply(response, controller);
+    const spoken = await readReply(response, controller);
+    if (controller.signal.aborted || !inRoom) return;
+    continueChat = spoken && !chosenTopic;
+    if (!continueChat) showPhase('idle', spoken ? choosePrompt : replayPrompt, Boolean(chosenTopic));
   } catch (error) {
     if (controller.signal.aborted && controller.signal.reason !== 'timeout') return;
-    const micFailed = phase === 'opening';
-    if (error.message === 'budget_limit') budgetDepleted = true;
-    if (error.message === 'family_code' || budgetDepleted) clearSession();
-    if (phase === 'recognizing') {
+    if (error.message === 'budget_limit') {
+      budgetDepleted = true;
       clearSession();
-      showPhase('idle', localVoiceError);
+      showPhase('idle', errors.budget_limit);
       return;
     }
-    const micMessage = automatic ? '點嘴巴繼續聊天' : '麥克風沒開啟。請家長確認瀏覽器權限。';
-    showPhase('idle', micFailed ? micMessage : errors[error.message] ?? genericError);
+    if (phase === 'recognizing' || phase === 'loading') {
+      topicListener?.dispose();
+      topicListener = null;
+      showPhase('idle', localVoiceError, true);
+    } else if (phase === 'opening') {
+      showPhase('idle', micMessage, true);
+    } else {
+      showPhase('idle', errors[error.message] ?? genericError);
+    }
   } finally {
     if (operation === controller) {
       operation = null;
-      if (continueChat && inRoom && familyCode && !document.hidden) void doTurn(true);
+      if (continueChat && inRoom && chatActive && !document.hidden) void doTurn({ automatic: true });
     }
   }
 }
 
-mouth.addEventListener('click', () => {
-  if (phase === 'recording') {
-    recording?.stop();
-    return;
-  }
-  if (phase !== 'idle') return;
-  if (budgetDepleted) {
-    showPhase('idle', errors.budget_limit);
-    return;
-  }
-  if (!available) {
-    showPhase('idle', errors.voice_unavailable);
-    getReady().then((ready) => {
-      available = ready;
-      if (inRoom && ready && phase === 'idle') showPhase('idle', '點嘴巴說一句話');
-    });
-    return;
-  }
-  if (!familyCode) {
-    consent.showModal();
-    return;
-  }
-  void doTurn();
-});
-
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (approve.disabled) return;
-  const code = accessInput.value.trim();
-  const turn = new AbortController();
-  approval = turn;
-  const timeout = setTimeout(() => turn.abort(), 12_000);
-  approve.disabled = true;
-  formError.textContent = '';
-  let listener;
-  try {
-    await post('access', code, {}, turn.signal);
-    if (turn.signal.aborted || !inRoom || !consent.open) return;
-    familyCode = code;
-    closeConsent();
-    showPhase('loading', '正在準備裝置上的語音辨識…');
-    listener = createTopicListener();
-    topicListener = listener;
-    await listener.ready;
-    if (inRoom && topicListener === listener) {
-      showPhase('idle', '現在可以點嘴巴說話。試試「麋鹿」或「聖誕樹」');
-    }
-  } catch (error) {
-    if (consent.open) formError.textContent = errors[error.message] ?? genericError;
-    else if (inRoom && familyCode && (!listener || topicListener === listener)) {
-      clearSession();
-      showPhase('idle', localVoiceError);
-    }
-  } finally {
-    clearTimeout(timeout);
-    if (approval === turn) approval = null;
-    approve.disabled = false;
-  }
-});
-
-document.getElementById('santa-consent-cancel').addEventListener('click', closeConsent);
-consent.addEventListener('close', () => {
-  approval?.abort();
-  accessInput.value = '';
+mouth.addEventListener('click', () => { void doTurn(); });
+startChat.addEventListener('click', () => { void doTurn(); });
+topicChoices.addEventListener('click', ({ target }) => {
+  const topic = target.closest('button')?.dataset.santaTopic;
+  if (isTopic(topic)) void doTurn({ topic });
 });
 endChat.addEventListener('click', () => {
   clearSession();
   showPhase('idle', '聊天結束了。還可以再聽祝福');
 });
 listenAgain.addEventListener('click', async () => {
-  if (!pendingReply || phase !== 'idle') return;
+  if (!lastReply || operation || !inRoom) return;
   readyAudio();
   const controller = new AbortController();
   operation = controller;
-  let played = false;
   try {
-    played = await readReply(pendingReply, controller);
+    const played = await readReply(lastReply, controller);
+    if (!controller.signal.aborted) showPhase('idle', played ? initialPrompt : replayPrompt);
   } catch {
     if (operation === controller) showPhase('idle', genericError);
   } finally {
-    if (operation === controller) {
-      operation = null;
-      if (played && inRoom && familyCode && !document.hidden) void doTurn(true);
-    }
+    if (operation === controller) operation = null;
   }
 });
 
+function leaveChat() {
+  clearSession();
+  if (inRoom) showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    clearSession();
-    if (inRoom) showPhase('idle', '想聊聊天，再點一次嘴巴');
-  }
+  if (document.hidden) leaveChat();
 });
-window.addEventListener('pagehide', clearSession);
+window.addEventListener('pagehide', leaveChat);
