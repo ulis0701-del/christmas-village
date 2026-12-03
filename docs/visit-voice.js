@@ -1,6 +1,9 @@
-import { fromBase64 } from './wav.js';
-import { recordSpeech } from './voice-recorder.js?v=4';
-import { createTopicListener } from './voice-topic-listener.js?v=6';
+import { fromBase64 } from './wav.js?v=7';
+import {
+  OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
+} from './open-chat-turn.js?v=7';
+import { recordSpeech } from './voice-recorder.js?v=7';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=7';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 
 const body = document.body;
@@ -8,6 +11,8 @@ const visit = document.getElementById('visit');
 const mouth = document.getElementById('santa-mouth');
 const startChat = document.getElementById('santa-start-chat');
 const voicePanel = document.getElementById('santa-voice-panel');
+const voiceNote = document.getElementById('santa-voice-note');
+const openVoiceNote = document.getElementById('santa-open-voice-note');
 const status = document.getElementById('santa-voice-status');
 const reply = document.getElementById('santa-reply');
 const endChat = document.getElementById('santa-stop-chat');
@@ -17,8 +22,12 @@ const subtitle = document.getElementById('santa-subtitle');
 const api = document.querySelector('meta[name="santa-voice-api"]')?.content.replace(/\/$/, '');
 
 const AUDIO_LIMIT = 1_500_000;
+const OPEN_ROUTE = '/open-chat';
+const TOPIC_ROUTE = '/public-voice';
 const errors = {
   bad_topic: '這一句我還沒聽懂。可以再說一次，或點下面的問題。',
+  bad_question: '這一句我還沒聽懂。可以用短短一句再說一次。',
+  private_question: '可以直接問想知道的事。名字、電話和地址都用不到喔。',
   budget_limit: '這個試玩版的語音對話已達使用上限，還可以再聽祝福。',
   rate_limit: '老公公現在有點忙，請稍等一下再說。',
   voice_unavailable: '語音聊天暫時沒接上。等一下可以再點一次。',
@@ -30,13 +39,15 @@ const micMessage = '麥克風沒開啟。可以點一個問題，或在 Safari �
 const replayPrompt = '回覆已經準備好。點「聽這句」播放。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
 let readiness = null;
+let voiceRoute = null;
 let budgetDepleted = false;
 let inRoom = false;
 let chatActive = false;
 let phase = 'idle';
 let recentTopics = [];
+let recentQuestions = [];
 let operation = null;
-let topicListener = null;
+let speechListener = null;
 let audioContext = null;
 let speaker = null;
 let lastReply = null;
@@ -53,7 +64,7 @@ function showPhase(next, message, offerTopics = false) {
   startChat.textContent = listening ? '我在聽' : busy ? '請等一下' : '跟老公公說話';
   endChat.hidden = !chatActive;
   listenAgain.hidden = busy || !lastReply;
-  topicChoices.hidden = busy || budgetDepleted || !offerTopics;
+  topicChoices.hidden = busy || budgetDepleted || voiceRoute === OPEN_ROUTE || !offerTopics;
 }
 
 function stopSpeaker() {
@@ -71,8 +82,9 @@ function clearSession() {
   lastReply = null;
   chatActive = false;
   recentTopics = [];
-  topicListener?.dispose();
-  topicListener = null;
+  recentQuestions = [];
+  speechListener?.dispose();
+  speechListener = null;
   reply.textContent = '';
   if (audioContext) {
     audioContext.close().catch(() => {});
@@ -81,25 +93,32 @@ function clearSession() {
 }
 
 function getReady() {
-  if (!api) return Promise.resolve(false);
+  if (!api) return Promise.resolve(null);
   if (readiness) return readiness;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9_000);
-  readiness = fetch(`${api}/public-voice/status`, { cache: 'no-store', signal: controller.signal })
+  const available = (route) => fetch(`${api}${route}/status`, { cache: 'no-store', signal: controller.signal })
     .then(async (response) => response.ok && (await response.json()).available === true)
-    .catch(() => false)
+    .catch(() => false);
+  readiness = available(OPEN_ROUTE)
+    .then(async (open) => open ? OPEN_ROUTE : ((await available(TOPIC_ROUTE)) ? TOPIC_ROUTE : null))
     .finally(() => clearTimeout(timeout))
-    .then((ready) => {
-      if (!ready) readiness = null;
-      return ready;
+    .then((route) => {
+      if (!route) readiness = null;
+      voiceRoute = route;
+      if (route === OPEN_ROUTE) {
+        voiceNote.textContent = 'AI 聖誕老公公 · 自由聊天供滿 18 歲使用';
+        openVoiceNote.hidden = false;
+      }
+      return route;
     });
   return readiness;
 }
 
-async function postTopic(bodyValue, signal) {
-  const response = await fetch(`${api}/public-voice/turn`, {
+async function postTurn(route, turn, signal) {
+  const response = await fetch(`${api}${route}/turn`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(bodyValue), signal,
+    body: JSON.stringify(turn), signal,
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? 'network');
@@ -231,21 +250,21 @@ async function readReply(response, controller) {
   return spoken;
 }
 
-async function listenForTopic(context, signal) {
+async function listenForSpeech(context, signal, openChat) {
   if (!context) {
     showPhase('opening', '正在開啟麥克風…');
     throw new Error('microphone');
   }
-  if (!topicListener) {
+  if (!speechListener) {
     showPhase('loading', '第一次要準備一下語音，請稍等。');
-    topicListener = createTopicListener();
+    speechListener = openChat ? createQuestionListener() : createTopicListener();
   }
-  const listener = topicListener;
+  const listener = speechListener;
   await listener.ready;
   if (signal.aborted) return null;
 
   showPhase('opening', '正在開啟麥克風…');
-  const capture = await recordSpeech(context, signal);
+  const capture = await recordSpeech(context, signal, openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined);
   if (signal.aborted) return null;
   showPhase('recording', '我在聽。說完停一下就好。');
   const samples = await capture.result;
@@ -265,23 +284,50 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
   const context = readyAudio();
   let continueChat = false;
   try {
-    if (!await getReady()) throw new Error('voice_unavailable');
+    const route = await getReady();
+    if (!route) throw new Error('voice_unavailable');
+    const openChat = route === OPEN_ROUTE;
     if (controller.signal.aborted) return;
-    const topic = chosenTopic ?? await listenForTopic(context, controller.signal);
+    if (openChat && chosenTopic) {
+      showPhase('idle', initialPrompt);
+      return;
+    }
+    const heard = chosenTopic ?? await listenForSpeech(context, controller.signal, openChat);
     if (controller.signal.aborted) return;
-    if (!isTopic(topic)) {
+
+    let turn, acknowledged;
+    if (openChat) {
+      const question = readOpenQuestion(heard);
+      if (question.error) {
+        showPhase('idle', errors[question.error]);
+        return;
+      }
+      turn = { question: question.text, history: recentQuestions };
+      const preview = Array.from(question.text).slice(0, 56).join('');
+      acknowledged = `我聽到「${preview}${preview === question.text ? '' : '…'}」。老公公想一想…`;
+    } else if (isTopic(heard)) {
+      turn = { topic: heard, recent: recentTopics };
+      acknowledged = chosenTopic ? '聖誕老公公想一想…' : `聽到「${TOPIC_LABELS[heard]}」，爺爺想一想…`;
+    } else {
       showPhase('idle', errors.bad_topic, true);
       return;
     }
     reply.textContent = '';
-    showPhase('waiting', chosenTopic ? '聖誕老公公想一想…' : `聽到「${TOPIC_LABELS[topic]}」，爺爺想一想…`);
-    const timeout = setTimeout(() => controller.abort('timeout'), 48_000);
+    showPhase('waiting', acknowledged);
+    const timeout = setTimeout(() => controller.abort('timeout'), openChat ? 72_000 : 48_000);
     let response;
-    try { response = await postTopic({ topic, recent: recentTopics }, controller.signal); }
+    try { response = await postTurn(route, turn, controller.signal); }
     finally { clearTimeout(timeout); }
     if (controller.signal.aborted) return;
     if (typeof response.reply !== 'string' || !response.reply) throw new Error('network');
-    recentTopics = [...recentTopics, topic].slice(-MAX_RECENT_TOPICS);
+    if (openChat) {
+      const safeReply = readOpenQuestion(response.reply, OPEN_CHAT_REPLY_LIMIT);
+      if (!safeReply.error && !response.endSession) {
+        recentQuestions = [...recentQuestions, { question: turn.question, reply: safeReply.text }].slice(-OPEN_CHAT_HISTORY_TURNS);
+      }
+    } else {
+      recentTopics = [...recentTopics, turn.topic].slice(-MAX_RECENT_TOPICS);
+    }
     const spoken = await readReply(response, controller);
     if (controller.signal.aborted || !inRoom) return;
     continueChat = spoken && !chosenTopic;
@@ -295,11 +341,11 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
       return;
     }
     if (phase === 'recognizing' || phase === 'loading') {
-      topicListener?.dispose();
-      topicListener = null;
-      showPhase('idle', localVoiceError, true);
+      speechListener?.dispose();
+      speechListener = null;
+      showPhase('idle', voiceRoute === OPEN_ROUTE ? '語音辨識暫時開不起來。你可以再試一次。' : localVoiceError, true);
     } else if (phase === 'opening') {
-      showPhase('idle', micMessage, true);
+      showPhase('idle', voiceRoute === OPEN_ROUTE ? '請在 Safari 允許麥克風，再點一下老公公的嘴巴。' : micMessage, true);
     } else {
       showPhase('idle', errors[error.message] ?? genericError, error.message === 'bad_topic');
     }

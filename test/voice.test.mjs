@@ -13,6 +13,7 @@ const SANTA = '你喜歡麋鹿呀。牠的腳印像什麼呢？';
 const samples48k = Float32Array.from({ length: 48_000 }, (_, i) => Math.sin(i * 0.04) * 0.15);
 const captured = toBase64(new Uint8Array(16_000));
 const TOPIC_PATH = 'public-voice/turn';
+const OPEN_CHAT_PATH = 'open-chat/turn';
 const FIRST_TOPIC = { topic: 'reindeer', recent: [] };
 
 function ledger(total = 0) {
@@ -41,7 +42,7 @@ function ledger(total = 0) {
   return { budget, binding, stub };
 }
 
-function providerFixture({ flaggedOutput = false, incorrectAudio = false, outage = false, noChatText = false } = {}) {
+function providerFixture({ flaggedInput = false, flaggedOutput = false, incorrectAudio = false, outage = false, noChatText = false } = {}) {
   const calls = [];
   let capturedRequest;
   function fakeVoice() {
@@ -70,7 +71,8 @@ function providerFixture({ flaggedOutput = false, incorrectAudio = false, outage
     calls.push(path);
     if (path.endsWith('/moderations')) {
       const { input } = JSON.parse(request.body);
-      return Response.json({ results: input.map(() => ({ flagged: flaggedOutput })) });
+      const flagged = capturedRequest ? flaggedOutput : flaggedInput;
+      return Response.json({ results: input.map(() => ({ flagged })) });
     }
     if (path.endsWith('/responses')) {
       capturedRequest = JSON.parse(request.body);
@@ -95,8 +97,9 @@ function setup(options = {}) {
   const handler = createWorker(fixture);
   const rateChecks = [];
   const env = {
-    SITE_ORIGIN: ORIGIN, OPENAI_API_KEY: TEST_KEY,
+    SITE_ORIGIN: ORIGIN, OPENAI_API_KEY: options.noKey ? undefined : TEST_KEY,
     TOPIC_VOICE_ENABLED: options.disabled ? 'false' : 'true', BUDGET: book.binding,
+    OPEN_CHAT_ENABLED: options.openChat ? 'true' : 'false',
     VOICE_RATE_LIMITER: { limit: async ({ key }) => {
       rateChecks.push(key);
       return { success: !options.rateLimited };
@@ -122,6 +125,8 @@ test('44.1/48 kHz audio is resampled to bounded PCM for in-browser recognition',
   const trimmed = capture.resampleSpeech([long], RECORD_RATE);
   assert.equal(trimmed.length, RECORD_RATE * MAX_RECORD_SECONDS);
   assert.equal(trimmed[0], 1);
+  assert.equal(capture.resampleSpeech([new Float32Array(RECORD_RATE * 11)], RECORD_RATE, 18).length,
+    RECORD_RATE * 11);
 });
 
 test('topic selection skips private or unknown phrases and interprets food as a reindeer follow-up', () => {
@@ -262,4 +267,73 @@ test('obvious contact information is stripped while subsequent story details are
   assert.ok(!result.includes('某巷'));
   assert.ok(!result.includes('0912'));
   assert.ok(result.includes('我喜歡雪'));
+});
+
+test('adult free conversation uses the existing key only when its route is enabled', async () => {
+  for (const options of [{}, { openChat: true, noKey: true }]) {
+    const app = setup(options);
+    assert.deepEqual(await (await app.request('open-chat/status', { method: 'GET' })).json(), { available: false });
+    assert.equal((await app.request(OPEN_CHAT_PATH, { body: { question: '彩虹怎麼來？', history: [] } })).status, 503);
+    assert.equal(app.fixture.calls.length, 0);
+    assert.equal(app.book.budget.get('total'), 0);
+  }
+  const app = setup({ openChat: true });
+  assert.deepEqual(await (await app.request('open-chat/status', { method: 'GET' })).json(), { available: true });
+});
+
+test('an arbitrary question and recent follow-up context reach the dedicated text model and speech', async () => {
+  const app = setup({ openChat: true });
+  const body = {
+    question: '那為什麼雨後比較容易看見？',
+    history: [{ question: '彩虹怎麼來？', reply: '陽光穿過空中的小水滴，就可能出現彩虹喔！' }],
+  };
+  const response = await app.request(OPEN_CHAT_PATH, { body });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.ok(result.reply && result.audio);
+  const request = app.fixture.chat();
+  assert.equal(request.model, 'gpt-6.2-sol');
+  assert.equal(request.store, false);
+  assert.equal(request.reasoning.effort, 'low');
+  assert.deepEqual(JSON.parse(request.input.at(-1).content), body);
+  assert.deepEqual(app.fixture.calls, ['/v1/moderations', '/v1/responses', '/v1/moderations', '/v1/realtime']);
+});
+
+test('free chat discards private or oversized input and audio before touching the ledger or OpenAI', async () => {
+  const app = setup({ openChat: true });
+  const clean = { question: '彩虹怎麼來？', history: [] };
+  for (const body of [
+    { ...clean, recordings: captured }, { ...clean, topic: 'tree' }, { ...clean, question: '  ' },
+    { ...clean, question: '字'.repeat(145) },
+    { ...clean, history: Array(4).fill({ question: clean.question, reply: '水滴和陽光。' }) },
+    { ...clean, question: '我家住在測試路二號。' },
+    { ...clean, history: [{ question: '我的名字叫測試娃。', reply: '你好。' }] },
+    { ...clean, history: [{ question: clean.question, reply: '電話是 0912-345-678。' }] },
+  ]) {
+    const response = await app.request(OPEN_CHAT_PATH, { body });
+    assert.ok([400, 422].includes(response.status));
+  }
+  assert.deepEqual(app.fixture.calls, []);
+  assert.equal(app.book.budget.get('total'), 0);
+});
+
+test('free chat stops for a grown-up when the question is flagged, before generating a model reply', async () => {
+  const app = setup({ openChat: true, flaggedInput: true });
+  const response = await app.request(OPEN_CHAT_PATH, { body: { question: '一個測試問題。', history: [] } });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.endSession, true);
+  assert.match(result.reply, /大人/);
+  assert.deepEqual(app.fixture.calls, ['/v1/moderations', '/v1/realtime']);
+});
+
+test('free questions and fixed topics reserve against the same budget', async () => {
+  const app = setup({ openChat: true, total: APPLICATION_LIMIT - TURN_RESERVATION });
+  const turns = await Promise.all([
+    app.request(OPEN_CHAT_PATH, { body: { question: '彩虹怎麼來？', history: [] } }),
+    app.request(TOPIC_PATH, { body: FIRST_TOPIC }),
+  ]);
+  assert.deepEqual(turns.map((turn) => turn.status).sort(), [200, 429]);
+  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 1);
+  assert.ok(app.book.budget.get('total') <= APPLICATION_LIMIT);
 });

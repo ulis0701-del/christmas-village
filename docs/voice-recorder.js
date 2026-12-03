@@ -4,7 +4,7 @@ const worklets = new WeakMap();
 const INITIAL_WAIT_SECONDS = 7;
 const END_PAUSE_SECONDS = 1.45;
 
-export function resampleSpeech(blocks, inputRate) {
+export function resampleSpeech(blocks, inputRate, maxSeconds = MAX_RECORD_SECONDS) {
   const source = new Float32Array(blocks.reduce((size, chunk) => size + chunk.length, 0));
   let offset = 0;
   for (const chunk of blocks) {
@@ -12,7 +12,7 @@ export function resampleSpeech(blocks, inputRate) {
     offset += chunk.length;
   }
   const ratio = inputRate / RECORD_RATE;
-  const samples = Math.min(RECORD_RATE * MAX_RECORD_SECONDS, Math.floor(source.length / ratio));
+  const samples = Math.min(RECORD_RATE * maxSeconds, Math.floor(source.length / ratio));
   const pcm = new Float32Array(samples);
   for (let i = 0; i < samples; i++) {
     const start = Math.floor(i * ratio);
@@ -24,7 +24,7 @@ export function resampleSpeech(blocks, inputRate) {
   return pcm;
 }
 
-export async function recordSpeech(context, signal) {
+export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS) {
   if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet || signal.aborted) {
     throw new Error('Microphone unavailable');
   }
@@ -65,7 +65,7 @@ export async function recordSpeech(context, signal) {
   let ended = false;
   let resolveRecording;
   const result = new Promise((resolve) => { resolveRecording = resolve; });
-  const timer = setTimeout(() => stop(), MAX_RECORD_SECONDS * 1000 + 100);
+  const timer = setTimeout(() => stop(), maxSeconds * 1000 + 100);
   const abort = () => stop(true);
   const trackEnded = () => stop(true);
 
@@ -80,7 +80,7 @@ export async function recordSpeech(context, signal) {
     source.disconnect();
     recorder.disconnect();
     mute.disconnect();
-    resolveRecording(!discard && heardSpeech ? resampleSpeech(blocks, context.sampleRate) : null);
+    resolveRecording(!discard && heardSpeech ? resampleSpeech(blocks, context.sampleRate, maxSeconds) : null);
     blocks.length = 0;
   }
 
@@ -105,7 +105,7 @@ export async function recordSpeech(context, signal) {
     }
     const elapsed = samples / context.sampleRate;
     const quiet = (samples - lastVoice) / context.sampleRate;
-    if (elapsed >= MAX_RECORD_SECONDS || (heardSpeech && quiet >= END_PAUSE_SECONDS) ||
+    if (elapsed >= maxSeconds || (heardSpeech && quiet >= END_PAUSE_SECONDS) ||
         (!heardSpeech && elapsed >= INITIAL_WAIT_SECONDS)) stop();
   };
   if (signal.aborted) abort();

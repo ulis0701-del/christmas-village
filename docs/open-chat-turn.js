@@ -1,0 +1,38 @@
+export const OPEN_CHAT_HISTORY_TURNS = 3;
+export const OPEN_CHAT_QUESTION_LIMIT = 144;
+export const OPEN_CHAT_REPLY_LIMIT = 56;
+export const OPEN_CHAT_BYTE_LIMIT = 4_096;
+export const OPEN_CHAT_CAPTURE_SECONDS = 18;
+
+const privateDetails = /(?:我(?:的名字)?叫|我的(?:名字|[電电][話话]|手[機机]|住址|地址|[學学]校)(?:是|叫|在)|我(?:家)?住在|我家在|我[讀读](?:的是|在|的[學学]校)|https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\p{Nd}[\s()（）+＋-]*){6,})/iu;
+
+export function readOpenQuestion(value, limit = OPEN_CHAT_QUESTION_LIMIT) {
+  if (typeof value !== 'string') return { error: 'bad_question' };
+  const text = value.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
+  if (!/[\p{L}\p{Nd}]/u.test(text) || Array.from(text).length > limit) return { error: 'bad_question' };
+  if (privateDetails.test(text.normalize('NFKC'))) return { error: 'private_question' };
+  return { text };
+}
+
+function isPair(value, first, second) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.hasOwn(value, first) && Object.hasOwn(value, second) && Object.keys(value).length === 2;
+}
+
+export function readOpenTurn(body) {
+  if (!isPair(body, 'question', 'history') ||
+      !Array.isArray(body.history) || body.history.length > OPEN_CHAT_HISTORY_TURNS) {
+    return { error: 'bad_question' };
+  }
+  const question = readOpenQuestion(body.question);
+  if (question.error) return question;
+  const history = [];
+  for (const turn of body.history) {
+    if (!isPair(turn, 'question', 'reply')) return { error: 'bad_question' };
+    const previous = readOpenQuestion(turn.question);
+    const reply = readOpenQuestion(turn.reply, OPEN_CHAT_REPLY_LIMIT);
+    if (previous.error || reply.error) return previous.error ? previous : reply;
+    history.push({ question: previous.text, reply: reply.text });
+  }
+  return { turn: { question: question.text, history } };
+}

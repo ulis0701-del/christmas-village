@@ -12,16 +12,18 @@
 
 ## 語音對話
 
-聽完祝福後，點聖誕老公公的嘴巴或「跟老公公說話」。首次使用時，請允許瀏覽器開啟麥克風。看到「我在聽」後開始說，說完停一下就會送出。聖誕老公公回答完會再聽一句。沒聽清時，可以再說一次或點選畫面上的話題。切到背景、關閉頁面或按「結束聊天」都會停止收音。
+滿 18 歲的使用者聽完祝福後，點聖誕老公公的嘴巴或「跟老公公說話」。首次使用時請允許瀏覽器開啟麥克風。看到「我在聽」後開始說，說完停一下就會送出。老公公回答完會接著聽下一句。切到背景、關閉頁面或按「結束聊天」會停止收音、清除這次對話的前文。
 
-這版可以聊麋鹿、雪、雪橇、聖誕樹和禮物，也能回答麋鹿會不會飛、麋鹿吃什麼、誰拉雪橇、老公公住哪裡和聖誕節是哪一天。聊完麋鹿可以接著問「牠吃什麼？」畫面會在等待時顯示辨識到的話題，沒認出問題時可點選畫面上的問句。錄音只在瀏覽器記憶體裡辨識。用來生成回覆的資料是這輪的固定話題代碼與近三輪的話題代碼。應用伺服器只持久保存預算與保留款編號。回答使用 `gpt-6.2-sol` 和 `low` 推理，用 `gpt-realtime-2.1-mini` 的 Cedar 聲線讀出經審核的台詞。
+自由聊天可以問一般問題，例如「為什麼天空是藍色的？」和「那晚上為什麼會變黑？」瀏覽器在本機辨識華語，只將問題文字和最近三輪的前文交給 OpenAI。常見的聯絡資料在傳送前會觸發重新提問提示。辨識到的問句會顯示在畫面上。應用的對話前文保存在當次頁面的記憶體，伺服器長期紀錄的是預算與保留款編號。
 
-語音聊天需要 HTTPS、支援 WebAssembly SIMD 與 AudioWorklet 的瀏覽器，以及麥克風權限。辨識模型約 25 MB，由同一網站提供，首次點擊開始聊天才載入。公開版用 `/public-voice/status` 檢查功能，透過 `/public-voice/turn` 傳送話題。
+Cloudflare Worker 先檢查輸入，再以 `gpt-6.2-sol` 和 `low` 推理生成適合四歲孩子聽的台灣華語短句。經審核的回答由 `gpt-realtime-2.1-mini` 的 Cedar 聲線讀出。自由問答使用 `/open-chat/status` 和 `/open-chat/turn`，由 `OPEN_CHAT_ENABLED` 啟用。原有的 `/public-voice` 仍供舊頁面與固定話題模式使用。
+
+語音聊天需要 HTTPS、支援 WebAssembly SIMD 與 AudioWorklet 的瀏覽器，以及麥克風權限。完整華語辨識器和模型合計約 40 MB，由同一網站提供，首次開始聊天才載入。 [辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 
 ## 部署與啟用
 
 - GitHub Pages 由 `main` 的 `/docs` 發布。語音 API 位於 [Cloudflare Worker](worker/worker.mjs)，使用綁定的 SQLite Durable Object 保留應用預算。
-- `TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
+- `OPEN_CHAT_ENABLED` 控制成人自由對話，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
 - 在 Worker 的 Secrets 增加獨立專案使用的 `OPENAI_API_KEY`。公開對話透過 Cloudflare 限制同一來源短時間內的請求量。
 - `$10 USD` 為這個應用部署的累計預算。每輪在產生回覆前先原子保留上界，完成後按保守單價與實際文字用量結算。網路中斷或用量不明時保留原估，額度不足時會停止接受新輪次。OpenAI 費率變動時同步檢查 `worker/openai.mjs` 的成本上界。 [OpenAI API 費率](https://developers.openai.com/api/docs/pricing)
 

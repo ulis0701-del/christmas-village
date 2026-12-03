@@ -1,17 +1,18 @@
 import { isTopic, MAX_RECENT_TOPICS } from '../docs/voice-topics.js';
+import { OPEN_CHAT_BYTE_LIMIT, readOpenTurn } from '../docs/open-chat-turn.js';
 import { SantaBudget, budgetRequest } from './budget.mjs';
-import { runConversation, TURN_RESERVATION } from './openai.mjs';
+import { runConversation, runOpenConversation, TURN_RESERVATION } from './openai.mjs';
 
 export { SantaBudget };
 
 const MAX_BODY = 512;
 const decoder = new TextDecoder();
 
-async function readBody(request) {
+async function readBody(request, byteLimit) {
   if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json' || !request.body) {
     throw new Error('Invalid request body');
   }
-  if (Number(request.headers.get('Content-Length')) > MAX_BODY) throw new Error('Oversize body');
+  if (Number(request.headers.get('Content-Length')) > byteLimit) throw new Error('Oversize body');
   const reader = request.body.getReader();
   const chunks = [];
   let length = 0;
@@ -19,7 +20,7 @@ async function readBody(request) {
     const { value, done } = await reader.read();
     if (done) break;
     length += value.byteLength;
-    if (length > MAX_BODY) {
+    if (length > byteLimit) {
       await reader.cancel();
       throw new Error('Oversize body');
     }
@@ -34,10 +35,11 @@ async function readBody(request) {
   return JSON.parse(decoder.decode(data));
 }
 
-function setupReady(env) {
-  return env.TOPIC_VOICE_ENABLED === 'true' &&
-    typeof env.OPENAI_API_KEY === 'string' && env.OPENAI_API_KEY.length > 20 &&
-    typeof env.VOICE_RATE_LIMITER?.limit === 'function';
+function keyFor(env, openChat) {
+  if (typeof env.VOICE_RATE_LIMITER?.limit !== 'function') return null;
+  const enabled = openChat ? env.OPEN_CHAT_ENABLED : env.TOPIC_VOICE_ENABLED;
+  const key = env.OPENAI_API_KEY;
+  return enabled === 'true' && typeof key === 'string' && key.length > 20 ? key : null;
 }
 
 function validTopicTurn(body) {
@@ -64,17 +66,26 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const path = new URL(request.url).pathname;
       // Older cached clients only know the retired audio or passcode flow.
       if (request.method === 'GET' && ['/status', '/topics/status'].includes(path)) return json({ available: false });
-      if (request.method === 'GET' && path === '/public-voice/status') return json({ available: setupReady(env) });
-      if (request.method !== 'POST' || path !== '/public-voice/turn') return json({ error: 'not_found' }, 404);
-      if (!setupReady(env)) return json({ error: 'voice_unavailable' }, 503);
+      const openChat = path.startsWith('/open-chat/');
+      const route = openChat ? '/open-chat' : '/public-voice';
+      const apiKey = keyFor(env, openChat);
+      if (request.method === 'GET' && path === `${route}/status`) return json({ available: Boolean(apiKey) });
+      if (request.method !== 'POST' || path !== `${route}/turn`) return json({ error: 'not_found' }, 404);
+      if (!apiKey) return json({ error: 'voice_unavailable' }, 503);
 
       let turn;
       try {
-        turn = await readBody(request);
+        turn = await readBody(request, openChat ? OPEN_CHAT_BYTE_LIMIT : MAX_BODY);
       } catch {
+        return json({ error: openChat ? 'bad_question' : 'bad_topic' }, 400);
+      }
+      if (openChat) {
+        const parsed = readOpenTurn(turn);
+        if (parsed.error) return json({ error: parsed.error }, parsed.error === 'private_question' ? 422 : 400);
+        turn = parsed.turn;
+      } else if (!validTopicTurn(turn)) {
         return json({ error: 'bad_topic' }, 400);
       }
-      if (!validTopicTurn(turn)) return json({ error: 'bad_topic' }, 400);
 
       const id = crypto.randomUUID();
       try {
@@ -86,9 +97,8 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         if (reserved.status === 409) return json({ error: 'budget_limit' }, 429);
         if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
 
-        const { cost, ...result } = await runConversation({
-          apiKey: env.OPENAI_API_KEY, topic: turn.topic, recent: turn.recent, fetchImpl,
-        });
+        const respond = openChat ? runOpenConversation : runConversation;
+        const { cost, ...result } = await respond({ apiKey, ...turn, fetchImpl });
         const settled = await budgetRequest(env, 'settle', id, cost);
         if (!settled.ok) return json({ error: 'budget_unavailable' }, 503);
         return json(result);

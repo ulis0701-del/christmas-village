@@ -1,7 +1,7 @@
 import { heardTopic } from './voice-keywords.js?v=6';
 
-export function createTopicListener() {
-  const worker = new Worker(new URL('./voice-topic-worker.js?v=6', import.meta.url), { type: 'module' });
+function createListener(url, loadTimeout, decodeTimeout, result) {
+  const worker = new Worker(url, { type: 'module' });
   let pending = null;
   let disposed = false;
 
@@ -32,11 +32,21 @@ export function createTopicListener() {
   worker.onerror = worker.onmessageerror = dispose;
 
   return {
-    ready: request({ type: 'prepare' }, 45_000),
+    ready: request({ type: 'prepare' }, loadTimeout),
     async listen(samples, recent) {
-      const { labels } = await request({ type: 'detect', samples }, 9_000, [samples.buffer]);
-      return heardTopic(labels, recent);
+      const data = await request({ type: 'detect', samples }, decodeTimeout, [samples.buffer]);
+      return result(data, recent);
     },
     dispose,
   };
+}
+
+export function createTopicListener() {
+  return createListener(new URL('./voice-topic-worker.js?v=7', import.meta.url), 45_000, 9_000,
+    (data, recent) => heardTopic(data.labels, recent));
+}
+
+export function createQuestionListener() {
+  return createListener(new URL('./voice-open-worker.js?v=7', import.meta.url), 80_000, 18_000,
+    (data) => data.text);
 }
