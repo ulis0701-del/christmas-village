@@ -14,7 +14,7 @@ const pronunciations = {
   ],
   christmas: ['sh èng d àn j ié', 'y ē d àn j ié'],
   date_question: [
-    'n ǎ y ì t iān', 'n ǎ y ī t iān',
+    'n ǎ y ì t iān', 'n ǎ y ī t iān', 'n ǎ t iān',
     'sh én m e sh í h òu', 'sh én m e sh í h ou',
     'j ǐ y uè j ǐ h ào', 'j ǐ y uè j ǐ r ì',
   ],

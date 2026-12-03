@@ -1,6 +1,6 @@
 import { fromBase64 } from './wav.js';
 import { recordSpeech } from './voice-recorder.js?v=4';
-import { createTopicListener } from './voice-topic-listener.js?v=5';
+import { createTopicListener } from './voice-topic-listener.js?v=6';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 
 const body = document.body;

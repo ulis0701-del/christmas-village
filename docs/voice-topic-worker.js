@@ -1,8 +1,11 @@
 import { createKeywordSpotter, initKWSModule, loadData } from './assets/voice-topics-v1/recognizer.js';
-import { KEYWORDS } from './voice-keywords.js?v=5';
+import { KEYWORDS } from './voice-keywords.js?v=6';
 import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js';
 
 const modelDirectory = new URL('./assets/voice-topics-v1/', import.meta.url);
+const frameSamples = RECORD_RATE / 100;
+const leadInSamples = RECORD_RATE * .15;
+const onsetEnergy = frameSamples * .009 ** 2;
 
 async function asset(name) {
   const response = await fetch(new URL(name, modelDirectory), { mode: 'same-origin' });
@@ -19,9 +22,20 @@ async function prepare() {
   loadData({ module, data, metadata });
   return createKeywordSpotter(module, {
     keywords: KEYWORDS,
-    maxActivePaths: 6,
+    // Keep short question words in the search when they run into the preceding noun.
+    maxActivePaths: 8,
     model: { encoder: '/encoder.onnx', decoder: '/decoder.onnx', joiner: '/joiner.onnx', tokens: '/tokens.txt' },
   });
+}
+
+function trimInitialSilence(samples) {
+  // Start decoding near the voice onset while retaining soft sounds at the start.
+  for (let start = 0; start + frameSamples <= samples.length; start += frameSamples) {
+    let energy = 0;
+    for (let i = start; i < start + frameSamples; i++) energy += samples[i] * samples[i];
+    if (energy > onsetEnergy) return samples.subarray(Math.max(0, start - leadInSamples));
+  }
+  return samples;
 }
 
 let spotter;
@@ -32,9 +46,10 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ ok: true });
     } else if (data.type === 'detect' && spotter && data.samples instanceof Float32Array &&
         data.samples.length <= RECORD_RATE * MAX_RECORD_SECONDS) {
+      const speech = trimInitialSilence(data.samples);
       // The decoder needs trailing frames to finalize the last keyword.
-      const padded = new Float32Array(data.samples.length + RECORD_RATE);
-      padded.set(data.samples);
+      const padded = new Float32Array(speech.length + RECORD_RATE);
+      padded.set(speech);
       spotter.reset();
       const labels = spotter.processAudio(padded, RECORD_RATE).map(({ label }) => label);
       self.postMessage({ ok: true, labels });
