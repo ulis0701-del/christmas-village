@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="snow-road.css?v=7">
   <link rel="stylesheet" href="visit-voice.css">
   <script src="assets/v9-r52/renderer.js" defer></script>
-  <script src="visit-voice.js?v=2" type="module"></script>
+  <script src="visit-voice.js?v=3" type="module"></script>
   <style>
     body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
     body[data-village-full][data-visit-state="playing"] .road-canvas {
@@ -138,7 +138,7 @@
     <dialog id="santa-consent" class="santa-consent" aria-labelledby="santa-consent-title">
       <form id="santa-consent-form">
         <h1 id="santa-consent-title">請家長一起開啟語音聊天</h1>
-        <p>這是由 AI 扮演的聖誕老公公。點嘴巴後會分輪錄音，回答完會再聽一句。聲音會送到 OpenAI 轉成文字，再產生回應和聲音。可以隨時按「結束聊天」。請陪孩子玩，提醒孩子別說真名、住址或學校。</p>
+        <p>這是由 AI 扮演的聖誕老公公。孩子的聲音在這台裝置上辨識，OpenAI 只會收到「麋鹿」這類預先定義的話題，用來產生回覆。老公公說完會再聽一句，家長可隨時按「結束聊天」。</p>
         <label for="santa-family-code">家長通行碼</label>
         <input id="santa-family-code" name="code" type="password" autocomplete="off" maxlength="128" required>
         <p id="santa-consent-error" role="status"></p>

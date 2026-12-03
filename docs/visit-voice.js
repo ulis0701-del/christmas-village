@@ -1,5 +1,7 @@
 import { fromBase64 } from './wav.js';
-import { recordSpeech } from './voice-recorder.js';
+import { recordSpeech } from './voice-recorder.js?v=3';
+import { createTopicListener } from './voice-topic-listener.js';
+import { isTopic, MAX_RECENT_TOPICS } from './voice-topics.js';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -19,20 +21,22 @@ const api = document.querySelector('meta[name="santa-voice-api"]')?.content.repl
 
 const AUDIO_LIMIT = 1_500_000;
 const errors = {
-  bad_audio: '爺爺沒有聽清楚。可以再點嘴巴說一次。',
+  bad_topic: '爺爺想聽你說「麋鹿」或「雪橇」。點嘴巴再試一次。',
   family_code: '家長通行碼不正確，請再確認。',
   budget_limit: '這個試玩版的語音對話已達使用上限，還可以再聽祝福。',
   voice_unavailable: '語音聊天準備中，祝福可以再聽一次。',
 };
+const localVoiceError = '這次沒能開啟語音辨識。請家長確認 Safari 和網路後，再點一次嘴巴。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
 let available = false;
 let budgetDepleted = false;
 let inRoom = false;
 let familyCode = '';
 let phase = 'idle';
-let history = [];
+let recentTopics = [];
 let operation = null;
 let recording = null;
+let topicListener = null;
 let audioContext = null;
 let speaker = null;
 let pendingReply = null;
@@ -46,7 +50,7 @@ function showPhase(next, message) {
   const listening = next === 'recording';
   mouth.setAttribute('aria-label', listening ? '說完了，送給聖誕老公公' : '點嘴巴跟聖誕老公公說話');
   mouth.setAttribute('aria-pressed', String(listening));
-  mouth.disabled = ['opening', 'waiting', 'speaking'].includes(next);
+  mouth.disabled = ['loading', 'opening', 'recognizing', 'waiting', 'speaking'].includes(next);
   endChat.hidden = !familyCode;
 }
 
@@ -78,7 +82,9 @@ function clearSession() {
   cancelTurn();
   closeConsent();
   familyCode = '';
-  history = [];
+  recentTopics = [];
+  topicListener?.dispose();
+  topicListener = null;
   reply.textContent = '';
   if (audioContext) {
     audioContext.close().catch(() => {});
@@ -89,7 +95,7 @@ function clearSession() {
 async function getReady() {
   if (!api) return false;
   try {
-    const response = await fetch(`${api}/status`, { cache: 'no-store' });
+    const response = await fetch(`${api}/topics/status`, { cache: 'no-store' });
     return response.ok && (await response.json()).available === true;
   } catch {
     return false;
@@ -97,7 +103,7 @@ async function getReady() {
 }
 
 async function post(path, code, bodyValue, signal) {
-  const response = await fetch(`${api}/${path}`, {
+  const response = await fetch(`${api}/topics/${path}`, {
     method: 'POST', headers: { Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(bodyValue), signal,
   });
@@ -249,30 +255,36 @@ async function doTurn(automatic = false) {
     if (controller.signal.aborted) return;
     recording = capture;
     showPhase('recording', '我在聽。說完停一下，或再點嘴巴');
-    const audio = await capture.result;
+    const samples = await capture.result;
     if (recording === capture) recording = null;
     if (controller.signal.aborted) return;
-    if (!audio) {
-      showPhase('idle', errors.bad_audio);
+    showPhase('recognizing', '爺爺聽聽看…');
+    const topic = samples ? await topicListener.listen(samples, recentTopics) : null;
+    if (controller.signal.aborted) return;
+    if (!isTopic(topic)) {
+      showPhase('idle', errors.bad_topic);
       return;
     }
     reply.textContent = '';
     showPhase('waiting', '聖誕老公公想一想…');
     const timeout = setTimeout(() => controller.abort('timeout'), 48_000);
     let response;
-    try { response = await post('turn', familyCode, { audio, history }, controller.signal); }
+    try { response = await post('turn', familyCode, { topic, recent: recentTopics }, controller.signal); }
     finally { clearTimeout(timeout); }
     if (controller.signal.aborted) return;
     if (typeof response.reply !== 'string' || !response.reply) throw new Error('network');
-    if (response.transcript) {
-      history = [...history, { child: response.transcript, santa: response.reply }].slice(-3);
-    }
-    continueChat = (await readReply(response, controller)) && Boolean(response.transcript);
+    recentTopics = [...recentTopics, topic].slice(-MAX_RECENT_TOPICS);
+    continueChat = await readReply(response, controller);
   } catch (error) {
     if (controller.signal.aborted && controller.signal.reason !== 'timeout') return;
     const micFailed = phase === 'opening';
     if (error.message === 'budget_limit') budgetDepleted = true;
     if (error.message === 'family_code' || budgetDepleted) clearSession();
+    if (phase === 'recognizing') {
+      clearSession();
+      showPhase('idle', localVoiceError);
+      return;
+    }
     const micMessage = automatic ? '點嘴巴繼續聊天' : '麥克風沒開啟。請家長確認瀏覽器權限。';
     showPhase('idle', micFailed ? micMessage : errors[error.message] ?? genericError);
   } finally {
@@ -317,14 +329,25 @@ form.addEventListener('submit', async (event) => {
   const timeout = setTimeout(() => turn.abort(), 12_000);
   approve.disabled = true;
   formError.textContent = '';
+  let listener;
   try {
     await post('access', code, {}, turn.signal);
     if (turn.signal.aborted || !inRoom || !consent.open) return;
     familyCode = code;
     closeConsent();
-    showPhase('idle', '現在可以點嘴巴說話');
+    showPhase('loading', '正在準備裝置上的語音辨識…');
+    listener = createTopicListener();
+    topicListener = listener;
+    await listener.ready;
+    if (inRoom && topicListener === listener) {
+      showPhase('idle', '現在可以點嘴巴說話。試試「麋鹿」或「聖誕樹」');
+    }
   } catch (error) {
     if (consent.open) formError.textContent = errors[error.message] ?? genericError;
+    else if (inRoom && familyCode && (!listener || topicListener === listener)) {
+      clearSession();
+      showPhase('idle', localVoiceError);
+    }
   } finally {
     clearTimeout(timeout);
     if (approval === turn) approval = null;
@@ -346,8 +369,17 @@ listenAgain.addEventListener('click', async () => {
   readyAudio();
   const controller = new AbortController();
   operation = controller;
-  try { await readReply(pendingReply, controller); }
-  finally { if (operation === controller) operation = null; }
+  let played = false;
+  try {
+    played = await readReply(pendingReply, controller);
+  } catch {
+    if (operation === controller) showPhase('idle', genericError);
+  } finally {
+    if (operation === controller) {
+      operation = null;
+      if (played && inRoom && familyCode && !document.hidden) void doTurn(true);
+    }
+  }
 });
 
 document.addEventListener('visibilitychange', () => {

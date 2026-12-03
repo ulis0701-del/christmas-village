@@ -1,29 +1,12 @@
-import { RECORD_RATE, MAX_RECORD_SECONDS, fromBase64 } from '../docs/wav.js';
+import { isTopic, MAX_RECENT_TOPICS } from '../docs/voice-topics.js';
 import { SantaBudget, budgetRequest } from './budget.mjs';
-import { cleanWords, runConversation, TURN_RESERVATION } from './openai.mjs';
+import { runConversation, TURN_RESERVATION } from './openai.mjs';
 
 export { SantaBudget };
 
-const MAX_WAVE = 44 + RECORD_RATE * MAX_RECORD_SECONDS * 2;
-const MAX_BODY = Math.ceil(MAX_WAVE / 3) * 4 + 8_192;
+const MAX_BODY = 512;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-export function checkedWave(encoded) {
-  if (typeof encoded !== 'string' || encoded.length > Math.ceil(MAX_WAVE / 3) * 4) return null;
-  let wave;
-  try { wave = fromBase64(encoded); } catch { return null; }
-  if (wave.length < 44 + RECORD_RATE / 2 || wave.length > MAX_WAVE || wave.length % 2) return null;
-  const view = new DataView(wave.buffer);
-  const tag = (offset) => decoder.decode(wave.subarray(offset, offset + 4));
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE' || tag(12) !== 'fmt ' || tag(36) !== 'data' ||
-      view.getUint32(4, true) !== wave.length - 8 || view.getUint32(16, true) !== 16 ||
-      view.getUint16(20, true) !== 1 || view.getUint16(22, true) !== 1 ||
-      view.getUint32(24, true) !== RECORD_RATE || view.getUint32(28, true) !== RECORD_RATE * 2 ||
-      view.getUint16(32, true) !== 2 || view.getUint16(34, true) !== 16 ||
-      view.getUint32(40, true) !== wave.length - 44) return null;
-  return wave;
-}
 
 async function readBody(request) {
   if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json' || !request.body) {
@@ -53,7 +36,7 @@ async function readBody(request) {
 }
 
 function setupReady(env) {
-  return env.OPENAI_ZDR_CONFIRMED === 'true' &&
+  return env.TOPIC_VOICE_ENABLED === 'true' &&
     typeof env.OPENAI_API_KEY === 'string' && env.OPENAI_API_KEY.length > 20 &&
     typeof env.FAMILY_ACCESS_CODE === 'string' && env.FAMILY_ACCESS_CODE.length >= 24;
 }
@@ -67,13 +50,9 @@ async function authorized(request, env) {
   return new Uint8Array(digests[0]).reduce((difference, byte, i) => difference | (byte ^ expected[i]), 0) === 0;
 }
 
-function recentHistory(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(-3).flatMap((entry) => {
-    const child = cleanWords(entry?.child, 112);
-    const santa = cleanWords(entry?.santa, 42);
-    return child && santa ? [{ child, santa }] : [];
-  });
+function validTopicTurn(body) {
+  return body && Object.keys(body).length === 2 && isTopic(body.topic) &&
+    Array.isArray(body.recent) && body.recent.length <= MAX_RECENT_TOPICS && body.recent.every(isTopic);
 }
 
 export function createWorker({ fetchImpl = fetch } = {}) {
@@ -93,21 +72,21 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
 
       const path = new URL(request.url).pathname;
-      if (request.method === 'GET' && path === '/status') return json({ available: setupReady(env) });
-      if (request.method !== 'POST' || !['/access', '/turn'].includes(path)) return json({ error: 'not_found' }, 404);
+      // Cached clients used /status to decide if they may capture audio for upload.
+      if (request.method === 'GET' && path === '/status') return json({ available: false });
+      if (request.method === 'GET' && path === '/topics/status') return json({ available: setupReady(env) });
+      if (request.method !== 'POST' || !['/topics/access', '/topics/turn'].includes(path)) return json({ error: 'not_found' }, 404);
       if (!setupReady(env)) return json({ error: 'voice_unavailable' }, 503);
       if (!await authorized(request, env)) return json({ error: 'family_code' }, 401);
-      if (path === '/access') return json({ available: true });
+      if (path === '/topics/access') return json({ available: true });
 
-      let wave, history;
+      let turn;
       try {
-        const body = await readBody(request);
-        wave = checkedWave(body?.audio);
-        history = recentHistory(body?.history);
+        turn = await readBody(request);
       } catch {
-        return json({ error: 'bad_audio' }, 400);
+        return json({ error: 'bad_topic' }, 400);
       }
-      if (!wave) return json({ error: 'bad_audio' }, 400);
+      if (!validTopicTurn(turn)) return json({ error: 'bad_topic' }, 400);
 
       const id = crypto.randomUUID();
       try {
@@ -116,7 +95,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
 
         const { cost, ...result } = await runConversation({
-          apiKey: env.OPENAI_API_KEY, wave, history, fetchImpl,
+          apiKey: env.OPENAI_API_KEY, topic: turn.topic, recent: turn.recent, fetchImpl,
         });
         const settled = await budgetRequest(env, 'settle', id, cost);
         if (!settled.ok) return json({ error: 'budget_unavailable' }, 503);

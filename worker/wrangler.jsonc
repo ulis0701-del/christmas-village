@@ -8,7 +8,7 @@
   "observability": { "enabled": false },
   "vars": {
     "SITE_ORIGIN": "https://ulis0701-del.github.io",
-    "OPENAI_ZDR_CONFIRMED": "false"
+    "TOPIC_VOICE_ENABLED": "true"
   },
   "durable_objects": {
     "bindings": [{ "name": "BUDGET", "class_name": "SantaBudget" }]

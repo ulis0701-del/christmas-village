@@ -2,17 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SantaBudget, APPLICATION_LIMIT } from '../worker/budget.mjs';
 import { cleanWords, TURN_RESERVATION } from '../worker/openai.mjs';
-import { checkedWave, createWorker } from '../worker/worker.mjs';
-import { MAX_RECORD_SECONDS, RECORD_RATE, fromBase64, toBase64, wavFromPcm } from '../docs/wav.js';
-import { encodeSpeech } from '../docs/voice-recorder.js';
+import { createWorker } from '../worker/worker.mjs';
+import { MAX_RECORD_SECONDS, RECORD_RATE, fromBase64, toBase64 } from '../docs/wav.js';
+import * as capture from '../docs/voice-recorder.js';
+import { heardTopic } from '../docs/voice-keywords.js';
 
 const ORIGIN = 'https://ulis0701-del.github.io';
 const TEST_CODE = 'fixture-family-code-for-local-tests';
 const TEST_KEY = 'fixture-provider-key-for-local-tests';
-const CHILD = '我喜歡看雪和麋鹿。';
 const SANTA = '你喜歡麋鹿呀。牠的腳印像什麼呢？';
 const samples48k = Float32Array.from({ length: 48_000 }, (_, i) => Math.sin(i * 0.04) * 0.15);
-const captured = encodeSpeech([samples48k], 48_000);
+const captured = toBase64(new Uint8Array(16_000));
+const TOPIC_PATH = 'topics/turn';
+const FIRST_TOPIC = { topic: 'reindeer', recent: [] };
 
 function ledger(total = 0) {
   const budget = new Map([['total', total]]);
@@ -40,7 +42,7 @@ function ledger(total = 0) {
   return { budget, binding, stub };
 }
 
-function providerFixture({ flaggedInput = false, flaggedOutput = false, incorrectAudio = false, outage = false } = {}) {
+function providerFixture({ flaggedOutput = false, incorrectAudio = false, outage = false } = {}) {
   const calls = [];
   let capturedRequest;
   function fakeVoice() {
@@ -67,18 +69,13 @@ function providerFixture({ flaggedInput = false, flaggedOutput = false, incorrec
     assert.equal(request.redirect, 'manual');
     const path = new URL(url).pathname;
     calls.push(path);
-    if (path.endsWith('/transcriptions')) {
-      assert.equal(request.body.get('model'), 'gpt-transcribe');
-      assert.equal(request.body.get('file').type, 'audio/wav');
-      return outage ? new Response(null, { status: 502 }) : Response.json({ text: CHILD });
-    }
     if (path.endsWith('/moderations')) {
       const { input } = JSON.parse(request.body);
-      const isOutput = calls.includes('/v1/responses');
-      return Response.json({ results: input.map(() => ({ flagged: isOutput ? flaggedOutput : flaggedInput })) });
+      return Response.json({ results: input.map(() => ({ flagged: flaggedOutput })) });
     }
     if (path.endsWith('/responses')) {
       capturedRequest = JSON.parse(request.body);
+      if (outage) return new Response(null, { status: 502 });
       return Response.json({
         status: 'completed', usage: { input_tokens: 378, output_tokens: 31 },
         output: [{ type: 'message', content: [{ type: 'output_text', text: SANTA }] }],
@@ -98,7 +95,7 @@ function setup(options = {}) {
   const fixture = providerFixture(options);
   const handler = createWorker(fixture);
   const env = { SITE_ORIGIN: ORIGIN, OPENAI_API_KEY: TEST_KEY, FAMILY_ACCESS_CODE: TEST_CODE,
-    OPENAI_ZDR_CONFIRMED: options.disabled ? 'false' : 'true', BUDGET: book.binding };
+    OPENAI_ZDR_CONFIRMED: 'false', TOPIC_VOICE_ENABLED: options.disabled ? 'false' : 'true', BUDGET: book.binding };
   function request(path, { method = 'POST', body = {}, code = TEST_CODE, origin = ORIGIN } = {}) {
     return handler.fetch(new Request(`https://worker.example/${path}`, {
       method, headers: { Origin: origin, Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
@@ -108,67 +105,87 @@ function setup(options = {}) {
   return { request, book, fixture };
 }
 
-test('44.1/48 kHz input is converted to a canonical, time-limited 16 kHz PCM file', () => {
-  const clip = checkedWave(captured);
-  assert.equal(clip.length, 44 + RECORD_RATE * 2);
-  const clip44k = checkedWave(encodeSpeech([new Float32Array(44_100).fill(.04)], 44_100));
+test('44.1/48 kHz audio is resampled to bounded PCM for in-browser recognition', () => {
+  const clip = capture.resampleSpeech([samples48k], 48_000);
+  assert.ok(clip instanceof Float32Array);
+  assert.equal(clip.length, RECORD_RATE);
+  const clip44k = capture.resampleSpeech([new Float32Array(44_100).fill(.04)], 44_100);
   assert.equal(clip44k.length, clip.length);
-  const pcm = new Uint8Array(RECORD_RATE * (MAX_RECORD_SECONDS + 1) * 2);
-  assert.equal(checkedWave(toBase64(wavFromPcm(pcm, RECORD_RATE))), null);
-  const corrupt = fromBase64(captured);
-  new DataView(corrupt.buffer).setUint32(24, 1, true);
-  assert.equal(checkedWave(toBase64(corrupt)), null);
-  assert.equal(checkedWave('invalid%%%%'), null);
+  assert.ok(Math.abs(clip44k[8_000] - .04) < 1e-5);
+  const long = new Float32Array(RECORD_RATE * (MAX_RECORD_SECONDS + 1)).fill(1.5);
+  const trimmed = capture.resampleSpeech([long], RECORD_RATE);
+  assert.equal(trimmed.length, RECORD_RATE * MAX_RECORD_SECONDS);
+  assert.equal(trimmed[0], 1);
 });
 
-test('disabled setup, foreign origin, wrong family code and invalid audio call no provider', async () => {
+test('topic selection skips private or unknown phrases and interprets food as a reindeer follow-up', () => {
+  assert.equal(heardTopic(['reindeer'], []), 'reindeer');
+  assert.equal(heardTopic(['snow', 'reindeer_food'], ['reindeer']), 'reindeer_food');
+  assert.equal(heardTopic(['reindeer_food'], ['snow']), null);
+  assert.equal(heardTopic(['private', 'reindeer'], ['reindeer']), null);
+  assert.equal(heardTopic(['句子的原文', 'constructor'], []), null);
+});
+
+test('only the local-topic client can discover the enabled family voice service', async () => {
   const locked = setup({ disabled: true });
-  assert.deepEqual(await (await locked.request('status', { method: 'GET' })).json(), { available: false });
-  assert.equal((await locked.request('turn', { body: { audio: captured } })).status, 503);
+  assert.deepEqual(await (await locked.request('topics/status', { method: 'GET' })).json(), { available: false });
+  assert.equal((await locked.request(TOPIC_PATH, { body: FIRST_TOPIC })).status, 503);
   assert.equal(locked.fixture.calls.length, 0);
   const enabled = setup();
-  assert.equal((await enabled.request('turn', { origin: 'https://else.example' })).status, 403);
-  assert.equal((await enabled.request('access', { code: 'wrong' })).status, 401);
-  assert.equal((await enabled.request('turn', { body: { audio: 'abc' } })).status, 400);
+  assert.deepEqual(await (await enabled.request('topics/status', { method: 'GET' })).json(), { available: true });
+  assert.deepEqual(await (await enabled.request('status', { method: 'GET' })).json(), { available: false });
+  assert.equal((await enabled.request('turn', { body: { audio: captured } })).status, 404);
+  assert.equal((await enabled.request(TOPIC_PATH, { origin: 'https://else.example' })).status, 403);
+  assert.equal((await enabled.request('topics/access', { code: 'wrong' })).status, 401);
   assert.equal(enabled.fixture.calls.length, 0);
   assert.equal(enabled.book.budget.get('total'), 0);
 });
 
-test('authorized turns use Sol Low with limited history and return moderated text and matching speech', async () => {
+test('recordings, quotations, unlisted topics and oversized history never reach a provider or spend budget', async () => {
   const app = setup();
-  const entry = { child: '我看見燈。', santa: '燈像星星一樣溫暖。' };
-  const answer = await app.request('turn', { body: { audio: captured, history: Array(8).fill(entry) } });
+  for (const body of [
+    { ...FIRST_TOPIC, audio: captured }, { ...FIRST_TOPIC, transcript: '私密的原句' },
+    { topic: '麋鹿', recent: [] }, { topic: '__proto__', recent: [] },
+    { topic: 'reindeer', recent: ['我叫測試娃'] }, { topic: 'reindeer', recent: Array(4).fill('snow') },
+    { topic: 'reindeer' }, { topic: null, recent: [] }, FIRST_TOPIC.topic,
+  ]) {
+    assert.equal((await app.request(TOPIC_PATH, { body })).status, 400);
+  }
+  assert.deepEqual(app.fixture.calls, []);
+  assert.equal(app.book.budget.get('total'), 0);
+});
+
+test('authorized follow-ups use fixed topics with Sol Low and return moderated text and matching speech', async () => {
+  const app = setup();
+  assert.equal((await app.request(TOPIC_PATH, { body: FIRST_TOPIC })).status, 200);
+  const answer = await app.request(TOPIC_PATH, { body: { topic: 'reindeer_food', recent: ['reindeer'] } });
   assert.equal(answer.status, 200);
   const data = await answer.json();
   assert.equal(data.reply, SANTA);
-  assert.equal(data.transcript, CHILD);
+  assert.equal('transcript' in data, false);
   assert.equal(new DataView(fromBase64(data.audio).buffer).getUint32(24, true), 24_000);
   const chat = app.fixture.chat();
   assert.equal(chat.model, 'gpt-6.2-sol');
   assert.deepEqual(chat.reasoning, { effort: 'low' });
   assert.equal(chat.store, false);
-  assert.equal(chat.input.length, 8);
-  assert.equal(chat.input.at(-1).content, CHILD);
-  assert.equal(chat.input[1].content, entry.child);
-  assert.ok(app.book.budget.get('total') < TURN_RESERVATION);
+  assert.equal(chat.input.length, 2);
+  assert.deepEqual(JSON.parse(chat.input.at(-1).content), { topic: 'reindeer_food', recent: ['reindeer'] });
+  assert.deepEqual(app.fixture.calls, Array(2).fill(['/v1/responses', '/v1/moderations', '/v1/realtime']).flat());
+  assert.ok(app.book.budget.get('total') < TURN_RESERVATION * 2);
   assert.equal(app.book.budget.size, 1);
 });
 
-test('flagged input or output gives a grown-up safety reply without passing unsafe speech to the browser', async () => {
-  for (const flag of ['flaggedInput', 'flaggedOutput']) {
-    const app = setup({ [flag]: true });
-    const answer = await app.request('turn', { body: { audio: captured } });
-    const data = await answer.json();
-    assert.equal(data.endSession, true);
-    assert.match(data.reply, /信任的大人/);
-    assert.equal(data.transcript, '');
-    assert.equal(app.fixture.calls.includes('/v1/responses'), flag === 'flaggedOutput');
-  }
+test('flagged output gives a grown-up safety reply', async () => {
+  const app = setup({ flaggedOutput: true });
+  const answer = await app.request(TOPIC_PATH, { body: FIRST_TOPIC });
+  const data = await answer.json();
+  assert.equal(data.endSession, true);
+  assert.match(data.reply, /信任的大人/);
 });
 
 test('speech that does not read the moderated text is discarded', async () => {
   const app = setup({ incorrectAudio: true });
-  const answer = await app.request('turn', { body: { audio: captured } });
+  const answer = await app.request(TOPIC_PATH, { body: FIRST_TOPIC });
   const data = await answer.json();
   assert.equal(data.reply, SANTA);
   assert.equal(data.audio, null);
@@ -176,19 +193,19 @@ test('speech that does not read the moderated text is discarded', async () => {
 
 test('budget is reserved before any provider calls, including under simultaneous requests', async () => {
   const app = setup({ total: APPLICATION_LIMIT - TURN_RESERVATION });
-  const turns = await Promise.all(Array.from({ length: 8 }, () => app.request('turn', { body: { audio: captured } })));
+  const turns = await Promise.all(Array.from({ length: 8 }, () => app.request(TOPIC_PATH, { body: FIRST_TOPIC })));
   assert.equal(turns.filter((response) => response.status === 200).length, 1);
   assert.equal(turns.filter((response) => response.status === 429).length, 7);
-  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/transcriptions')).length, 1);
+  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 1);
   assert.ok(app.book.budget.get('total') <= APPLICATION_LIMIT);
 });
 
 test('unconfirmed provider failure is charged at the reserved amount with no paid retry', async () => {
   const app = setup({ outage: true });
-  const response = await app.request('turn', { body: { audio: captured } });
+  const response = await app.request(TOPIC_PATH, { body: FIRST_TOPIC });
   assert.equal(response.status, 503);
   assert.equal(app.book.budget.get('total'), TURN_RESERVATION);
-  assert.deepEqual(app.fixture.calls, ['/v1/audio/transcriptions']);
+  assert.deepEqual(app.fixture.calls, ['/v1/responses']);
 });
 
 test('obvious contact information is stripped while subsequent story details are kept', () => {

@@ -1,8 +1,8 @@
-import { MAX_RECORD_SECONDS, RECORD_RATE, toBase64, wavFromPcm } from './wav.js';
+import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js';
 
 const worklets = new WeakMap();
 
-export function encodeSpeech(blocks, inputRate) {
+export function resampleSpeech(blocks, inputRate) {
   const source = new Float32Array(blocks.reduce((size, chunk) => size + chunk.length, 0));
   let offset = 0;
   for (const chunk of blocks) {
@@ -11,16 +11,15 @@ export function encodeSpeech(blocks, inputRate) {
   }
   const ratio = inputRate / RECORD_RATE;
   const samples = Math.min(RECORD_RATE * MAX_RECORD_SECONDS, Math.floor(source.length / ratio));
-  const pcm = new Uint8Array(samples * 2);
-  const view = new DataView(pcm.buffer);
+  const pcm = new Float32Array(samples);
   for (let i = 0; i < samples; i++) {
     const start = Math.floor(i * ratio);
     const end = Math.max(start + 1, Math.floor((i + 1) * ratio));
     let total = 0;
     for (let j = start; j < end; j++) total += source[j] ?? 0;
-    view.setInt16(i * 2, Math.round(Math.max(-1, Math.min(1, total / (end - start))) * 32767), true);
+    pcm[i] = Math.max(-1, Math.min(1, total / (end - start)));
   }
-  return toBase64(wavFromPcm(pcm, RECORD_RATE));
+  return pcm;
 }
 
 export async function recordSpeech(context, signal) {
@@ -78,7 +77,8 @@ export async function recordSpeech(context, signal) {
     recorder.disconnect();
     mute.disconnect();
     const heard = !discard && speechSamples >= context.sampleRate * .09;
-    resolveRecording(heard ? encodeSpeech(blocks, context.sampleRate) : null);
+    resolveRecording(heard ? resampleSpeech(blocks, context.sampleRate) : null);
+    blocks.length = 0;
   }
 
   signal.addEventListener('abort', abort, { once: true });
