@@ -28,7 +28,7 @@ const CHAT_RULES = `你是互動童話場景中由 AI 扮演的聖誕老公公�
 export const QUIET_REPLY = '我剛剛沒聽清楚，你可以再說一次。';
 const ADULT_REPLY = '我們先停一下，請身邊信任的大人來陪你，好嗎？';
 const SHORT_REPLY = '爺爺聽見了。你還想跟我分享什麼呢？';
-const NARRATOR_RULES = '用像慈祥長者的沉穩、緩慢台灣華語，把收到的台詞逐字念出。只念台詞，省略任何開場、笑聲、敘述或追加文字。語音轉寫請使用繁體中文。';
+const NARRATOR_RULES = '像坐在壁爐旁的慈祥爺爺，對四歲孩子用自然的台灣華語輕聲說話。聲線溫暖稍低，語速放慢一點，句間留短停頓，字音清楚，不壓喉、不拖長尾音。逐字念出收到的台詞，沒有額外的開場、笑聲或敘述。語音轉寫使用繁體中文。';
 
 const bytes = (value) => new TextEncoder().encode(value).length;
 const safeInteger = (value) => Number.isSafeInteger(value) && value >= 0;

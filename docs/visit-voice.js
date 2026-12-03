@@ -26,6 +26,7 @@ const errors = {
 };
 const genericError = '語音連線暫時中斷。可以再試一次。';
 let available = false;
+let budgetDepleted = false;
 let inRoom = false;
 let familyCode = '';
 let phase = 'idle';
@@ -122,7 +123,9 @@ function observeRoom() {
   showPhase('idle', '點聖誕老公公的嘴巴');
   getReady().then((ready) => {
     available = ready;
-    if (inRoom && phase === 'idle') showPhase('idle', ready ? '點嘴巴說一句話' : errors.voice_unavailable);
+    if (inRoom && phase === 'idle') {
+      showPhase('idle', budgetDepleted ? errors.budget_limit : ready ? '點嘴巴說一句話' : errors.voice_unavailable);
+    }
   });
 }
 
@@ -216,28 +219,30 @@ async function say(response, signal) {
 }
 
 async function readReply(response, controller) {
-  if (controller.signal.aborted || !inRoom) return;
+  if (controller.signal.aborted || !inRoom) return false;
   showPhase('speaking', '聖誕老公公正在說話');
   reply.textContent = response.reply;
   listenAgain.hidden = true;
   const spoken = await say(response, controller.signal);
-  if (controller.signal.aborted || !inRoom) return;
+  if (controller.signal.aborted || !inRoom) return false;
   if (response.endSession) {
     clearSession();
     reply.textContent = response.reply;
     showPhase('idle', '請家長一起來看看');
-    return;
+    return false;
   }
   pendingReply = spoken ? null : response;
   listenAgain.hidden = spoken;
   showPhase('idle', '想再聊，點一下嘴巴');
+  return spoken;
 }
 
-async function doTurn() {
+async function doTurn(automatic = false) {
   cancelTurn();
-  reply.textContent = '';
+  if (!automatic) reply.textContent = '';
   operation = new AbortController();
   const controller = operation;
+  let continueChat = false;
   try {
     showPhase('opening', '正在開啟麥克風…');
     const capture = await recordSpeech(readyAudio(), controller.signal);
@@ -251,6 +256,7 @@ async function doTurn() {
       showPhase('idle', errors.bad_audio);
       return;
     }
+    reply.textContent = '';
     showPhase('waiting', '聖誕老公公想一想…');
     const timeout = setTimeout(() => controller.abort('timeout'), 48_000);
     let response;
@@ -261,14 +267,19 @@ async function doTurn() {
     if (response.transcript) {
       history = [...history, { child: response.transcript, santa: response.reply }].slice(-3);
     }
-    await readReply(response, controller);
+    continueChat = (await readReply(response, controller)) && Boolean(response.transcript);
   } catch (error) {
     if (controller.signal.aborted && controller.signal.reason !== 'timeout') return;
     const micFailed = phase === 'opening';
-    if (error.message === 'family_code' || error.message === 'budget_limit') clearSession();
-    showPhase('idle', micFailed ? '麥克風沒開啟。請家長確認瀏覽器權限。' : errors[error.message] ?? genericError);
+    if (error.message === 'budget_limit') budgetDepleted = true;
+    if (error.message === 'family_code' || budgetDepleted) clearSession();
+    const micMessage = automatic ? '點嘴巴繼續聊天' : '麥克風沒開啟。請家長確認瀏覽器權限。';
+    showPhase('idle', micFailed ? micMessage : errors[error.message] ?? genericError);
   } finally {
-    if (operation === controller) operation = null;
+    if (operation === controller) {
+      operation = null;
+      if (continueChat && inRoom && familyCode && !document.hidden) void doTurn(true);
+    }
   }
 }
 
@@ -278,6 +289,10 @@ mouth.addEventListener('click', () => {
     return;
   }
   if (phase !== 'idle') return;
+  if (budgetDepleted) {
+    showPhase('idle', errors.budget_limit);
+    return;
+  }
   if (!available) {
     showPhase('idle', errors.voice_unavailable);
     getReady().then((ready) => {
