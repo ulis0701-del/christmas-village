@@ -1,7 +1,7 @@
-import { heardTopic } from './voice-keywords.js';
+import { heardTopic } from './voice-keywords.js?v=5';
 
 export function createTopicListener() {
-  const worker = new Worker(new URL('./voice-topic-worker.js', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./voice-topic-worker.js?v=5', import.meta.url), { type: 'module' });
   let pending = null;
   let disposed = false;
 

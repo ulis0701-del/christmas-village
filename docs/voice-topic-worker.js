@@ -1,5 +1,5 @@
 import { createKeywordSpotter, initKWSModule, loadData } from './assets/voice-topics-v1/recognizer.js';
-import { KEYWORDS } from './voice-keywords.js';
+import { KEYWORDS } from './voice-keywords.js?v=5';
 import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js';
 
 const modelDirectory = new URL('./assets/voice-topics-v1/', import.meta.url);
@@ -19,6 +19,7 @@ async function prepare() {
   loadData({ module, data, metadata });
   return createKeywordSpotter(module, {
     keywords: KEYWORDS,
+    maxActivePaths: 6,
     model: { encoder: '/encoder.onnx', decoder: '/decoder.onnx', joiner: '/joiner.onnx', tokens: '/tokens.txt' },
   });
 }

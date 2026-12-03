@@ -22,13 +22,21 @@ export const TURN_RESERVATION =
 const CHAT_RULES = [
   '你是互動童話場景中由 AI 扮演的聖誕老公公，正在溫柔地跟約四歲的小孩聊天。',
   '使用台灣繁體中文和容易聽懂的詞，最多兩句，合計不超過 42 字。先回答這一輪的話題，需要時才問一句簡單的問題。',
-  '你只收到 topic（本輪話題代碼）和 recent（先前話題代碼，從舊到新）。承接相關話題，不猜測或引用孩子說過的原話。reindeer_food 請直接說麋鹿吃的東西。',
+  '你只收到 topic（本輪話題代碼）和 recent（先前話題代碼，從舊到新）。本輪有問句時先直接回答。只在相關時參考先前話題，不猜測或引用孩子說過的原話。',
   '話題代碼對照：' + JSON.stringify(TOPIC_LABELS),
   '不要聲稱自己是真人、保證有禮物、評價乖不乖、要求保密或詢問個人資料。只輸出要說的話，避免連結、旁白、角色標記及危險行為。',
 ].join('\n');
 
 const ADULT_REPLY = '我們先停一下，請身邊信任的大人來陪你，好嗎？';
 const SHORT_REPLY = '爺爺聽見了。你還想跟我分享什麼呢？';
+const QUESTION_REPLIES = Object.freeze({
+  reindeer_food: '麋鹿吃草和嫩葉，冬天也會吃地衣喔！',
+  reindeer_flight: '童話裡的麋鹿會飛。真的麋鹿跑得快，牠們不會飛喔！',
+  reindeer_antlers: '麋鹿的角可以保護自己。舊的角會掉下來，之後又會長出新的喔！',
+  sleigh_team: '故事裡是麋鹿拉著我的雪橇，在雪地裡跑喔！',
+  santa_home: '童話裡我住在北極，這裡是我在聖誕村的暖暖木屋喔！',
+  christmas_date: '聖誕節是十二月二十五日喔！',
+});
 const NARRATOR_RULES = '像坐在壁爐旁的慈祥爺爺，對四歲孩子用自然的台灣華語輕聲說話。聲線溫暖稍低，語速放慢一點，句間留短停頓，字音清楚，不壓喉、不拖長尾音。逐字念出收到的台詞，沒有額外的開場、笑聲或敘述。語音轉寫使用繁體中文。';
 
 const bytes = (value) => new TextEncoder().encode(value).length;
@@ -86,8 +94,9 @@ function countChat(usage) {
 }
 
 async function chat(send, topic, recent) {
+  const answer = QUESTION_REPLIES[topic];
   const input = [
-    { role: 'developer', content: CHAT_RULES },
+    { role: 'developer', content: answer ? `${CHAT_RULES}\n請用一句到兩句說清楚：${answer}` : CHAT_RULES },
     { role: 'user', content: JSON.stringify({ topic, recent }) },
   ];
   // Text-only input. Leave space for server-added message and tokenizer overhead.
@@ -182,7 +191,7 @@ export async function speakWithRealtime(send, text) {
 export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch }) {
   const send = upstream(apiKey, fetchImpl);
   const spoken = await chat(send, topic, recent);
-  const candidate = spoken.text || SHORT_REPLY;
+  const candidate = spoken.text || QUESTION_REPLIES[topic] || SHORT_REPLY;
   const endSession = await moderate(send, [candidate]);
   const reply = endSession ? ADULT_REPLY : candidate;
   // Reserve the full speech ceiling if the socket is interrupted or a reading is discarded.

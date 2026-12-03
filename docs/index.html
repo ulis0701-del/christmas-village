@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="snow-road.css?v=7">
   <link rel="stylesheet" href="visit-voice.css?v=4">
   <script src="assets/v9-r53/renderer.js" defer></script>
-  <script src="visit-voice.js?v=4" type="module"></script>
+  <script src="visit-voice.js?v=5" type="module"></script>
   <style>
     body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
     body[data-village-full][data-visit-state="playing"] .road-canvas {
@@ -87,10 +87,11 @@
         <p class="santa-voice-note">AI 聖誕老公公 · 語音在裝置上辨識</p>
         <p id="santa-reply" class="santa-reply" aria-live="polite"></p>
         <p id="santa-voice-status" role="status"></p>
-        <div id="santa-topic-choices" class="santa-topic-choices" role="group" aria-label="選個話題" hidden>
-          <button type="button" data-santa-topic="reindeer">聊麋鹿</button>
-          <button type="button" data-santa-topic="sleigh">聊雪橇</button>
-          <button type="button" data-santa-topic="tree">聊聖誕樹</button>
+        <div id="santa-topic-choices" class="santa-topic-choices" role="group" aria-label="選一個問題" hidden>
+          <button type="button" data-santa-topic="reindeer_flight">麋鹿會飛嗎？</button>
+          <button type="button" data-santa-topic="reindeer_food">麋鹿吃什麼？</button>
+          <button type="button" data-santa-topic="santa_home">老公公住哪裡？</button>
+          <button type="button" data-santa-topic="christmas_date">聖誕節是哪天？</button>
         </div>
         <div class="santa-voice-controls">
           <button type="button" id="santa-play-reply" hidden>聽這句</button>

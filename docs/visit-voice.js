@@ -1,7 +1,7 @@
 import { fromBase64 } from './wav.js';
 import { recordSpeech } from './voice-recorder.js?v=4';
-import { createTopicListener } from './voice-topic-listener.js';
-import { isTopic, MAX_RECENT_TOPICS } from './voice-topics.js';
+import { createTopicListener } from './voice-topic-listener.js?v=5';
+import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -18,15 +18,15 @@ const api = document.querySelector('meta[name="santa-voice-api"]')?.content.repl
 
 const AUDIO_LIMIT = 1_500_000;
 const errors = {
-  bad_topic: '爺爺剛剛沒聽清楚。可以再說一次，或選個話題。',
+  bad_topic: '這一句我還沒聽懂。可以再說一次，或點下面的問題。',
   budget_limit: '這個試玩版的語音對話已達使用上限，還可以再聽祝福。',
   rate_limit: '老公公現在有點忙，請稍等一下再說。',
   voice_unavailable: '語音聊天暫時沒接上。等一下可以再點一次。',
 };
 const initialPrompt = '點一下，看到「我在聽」再說話。';
-const choosePrompt = '還想聊，點嘴巴或選個話題。';
-const localVoiceError = '這次沒能開啟語音辨識。可以選個話題。';
-const micMessage = '麥克風沒開啟。可以選個話題，或在 Safari 允許麥克風後再試。';
+const choosePrompt = '還想聊，點嘴巴或選一個問題。';
+const localVoiceError = '語音辨識暫時開不起來。可以點一個問題。';
+const micMessage = '麥克風沒開啟。可以點一個問題，或在 Safari 允許麥克風後再試。';
 const replayPrompt = '回覆已經準備好。點「聽這句」播放。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
 let readiness = null;
@@ -274,7 +274,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
       return;
     }
     reply.textContent = '';
-    showPhase('waiting', '聖誕老公公想一想…');
+    showPhase('waiting', chosenTopic ? '聖誕老公公想一想…' : `聽到「${TOPIC_LABELS[topic]}」，爺爺想一想…`);
     const timeout = setTimeout(() => controller.abort('timeout'), 48_000);
     let response;
     try { response = await postTopic({ topic, recent: recentTopics }, controller.signal); }
@@ -301,7 +301,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
     } else if (phase === 'opening') {
       showPhase('idle', micMessage, true);
     } else {
-      showPhase('idle', errors[error.message] ?? genericError);
+      showPhase('idle', errors[error.message] ?? genericError, error.message === 'bad_topic');
     }
   } finally {
     if (operation === controller) {

@@ -41,7 +41,7 @@ function ledger(total = 0) {
   return { budget, binding, stub };
 }
 
-function providerFixture({ flaggedOutput = false, incorrectAudio = false, outage = false } = {}) {
+function providerFixture({ flaggedOutput = false, incorrectAudio = false, outage = false, noChatText = false } = {}) {
   const calls = [];
   let capturedRequest;
   function fakeVoice() {
@@ -77,7 +77,7 @@ function providerFixture({ flaggedOutput = false, incorrectAudio = false, outage
       if (outage) return new Response(null, { status: 502 });
       return Response.json({
         status: 'completed', usage: { input_tokens: 378, output_tokens: 31 },
-        output: [{ type: 'message', content: [{ type: 'output_text', text: SANTA }] }],
+        output: noChatText ? [] : [{ type: 'message', content: [{ type: 'output_text', text: SANTA }] }],
       });
     }
     if (path.endsWith('/realtime')) {
@@ -130,6 +130,24 @@ test('topic selection skips private or unknown phrases and interprets food as a 
   assert.equal(heardTopic(['reindeer_food'], ['snow']), null);
   assert.equal(heardTopic(['private', 'reindeer'], ['reindeer']), null);
   assert.equal(heardTopic(['句子的原文', 'constructor'], []), null);
+});
+
+test('a specific question takes precedence over the subject or greeting', () => {
+  assert.equal(heardTopic(['reindeer', 'reindeer_flight'], []), 'reindeer_flight');
+  assert.equal(heardTopic(['reindeer_flight'], ['reindeer_food']), 'reindeer_flight');
+  assert.equal(heardTopic(['reindeer', 'question', 'reindeer_antlers'], []), 'reindeer_antlers');
+  assert.equal(heardTopic(['hello', 'santa_home'], []), 'santa_home');
+  assert.equal(heardTopic(['christmas', 'date_question'], []), 'christmas_date');
+  assert.equal(heardTopic(['sleigh_team', 'sleigh'], []), 'sleigh_team');
+});
+
+test('unclear questions do not become generic replies about nearby or earlier subjects', () => {
+  assert.equal(heardTopic(['sleigh', 'question'], []), null);
+  assert.equal(heardTopic(['reindeer_flight'], []), null);
+  assert.equal(heardTopic(['tree', 'reindeer_flight'], ['reindeer']), null);
+  assert.equal(heardTopic(['hello', 'date_question'], []), null);
+  assert.equal(heardTopic(['private', 'santa_home'], []), null);
+  assert.equal(heardTopic(['hello', 'tree'], []), 'tree');
 });
 
 test('the public topic service switches on without a passcode and leaves the old routes closed', async () => {
@@ -192,6 +210,18 @@ test('public follow-ups use fixed topics with Sol Low and return moderated text 
   assert.deepEqual(app.fixture.calls, Array(2).fill(['/v1/responses', '/v1/moderations', '/v1/realtime']).flat());
   assert.ok(app.book.budget.get('total') < TURN_RESERVATION * 2);
   assert.equal(app.book.budget.size, 1);
+});
+
+test('an empty model output falls back to the matched question before moderation and speech', async () => {
+  const app = setup({ noChatText: true });
+  const body = { topic: 'reindeer_flight', recent: ['reindeer_food'] };
+  const response = await app.request(TOPIC_PATH, { body });
+  assert.equal(response.status, 200);
+  const { reply, audio } = await response.json();
+  assert.match(reply, /童話.*會飛.*不會飛/);
+  assert.ok(audio);
+  assert.deepEqual(JSON.parse(app.fixture.chat().input.at(-1).content), body);
+  assert.deepEqual(app.fixture.calls, ['/v1/responses', '/v1/moderations', '/v1/realtime']);
 });
 
 test('flagged output gives a grown-up safety reply', async () => {
