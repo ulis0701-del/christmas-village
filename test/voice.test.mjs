@@ -15,6 +15,10 @@ const captured = toBase64(new Uint8Array(16_000));
 const TOPIC_PATH = 'public-voice/turn';
 const OPEN_CHAT_PATH = 'open-chat/turn';
 const FIRST_TOPIC = { topic: 'reindeer', recent: [] };
+const LIVE_PATH = '/v1/live/sessions';
+const quietPcm = toBase64(new Uint8Array(4_800));
+const voicedPcm = toBase64(new Uint8Array(Int16Array.from({ length: 2_400 },
+  (_, i) => Math.round(4_000 * Math.sin(i * .07))).buffer));
 
 function ledger(total = 0) {
   const budget = new Map([['total', total]]);
@@ -43,27 +47,49 @@ function ledger(total = 0) {
 }
 
 function providerFixture({
-  flaggedInput = false, flaggedOutput = false, incorrectAudio = false, outage = false, noChatText = false, replyText = SANTA,
+  flaggedInput = false, flaggedOutput = false, outage = false, noTranscript = false, replyText = SANTA,
+  usageSeconds = 3, loseFinalUsage = false,
 } = {}) {
   const calls = [];
   let capturedRequest;
   function fakeVoice() {
     const socket = new EventTarget();
     const emit = (event) => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(event) }));
-    socket.accept = () => queueMicrotask(() => emit({ type: 'session.created' }));
+    let startedSpeaking = false;
+    socket.accept = () => {};
     socket.close = () => {};
     socket.send = (raw) => {
-      const { type, response } = JSON.parse(raw);
-      assert.equal(type, 'response.create');
-      assert.equal(response.conversation, 'none');
-      assert.deepEqual(response.output_modalities, ['audio']);
-      assert.equal(response.audio.output.format.rate, 24_000);
-      assert.equal(response.audio.output.voice, 'cedar');
-      assert.equal(response.max_output_tokens, 720);
-      emit({ type: 'response.output_audio.delta', delta: toBase64(new Uint8Array(4000)) });
-      const text = response.input[0].content[0].text;
-      emit({ type: 'response.output_audio_transcript.done', transcript: incorrectAudio ? '額外的句子。' : text });
-      emit({ type: 'response.done', response: { status: 'completed' } });
+      const event = JSON.parse(raw);
+      if (event.type === 'session.start') {
+        capturedRequest = event.session;
+        assert.equal(event.session.model, 'gpt-live-1.1');
+        assert.equal(event.session.store, false);
+        assert.deepEqual(event.session.audio, {
+          format: { type: 'audio/pcm', rate: 24_000 }, output: { voice: 'cedar' },
+        });
+        assert.deepEqual(event.session.delegation, { type: 'client' });
+        queueMicrotask(() => emit({ type: 'session.started', session: event.session }));
+      } else if (event.type === 'session.input_audio.append') {
+        assert.equal(event.audio, quietPcm);
+        if (startedSpeaking) return;
+        startedSpeaking = true;
+        queueMicrotask(() => {
+          if (!noTranscript) {
+            emit({ type: 'session.output_transcript.delta', delta: replyText.slice(0, 6), start_ms: 100, end_ms: 200 });
+          }
+          emit({ type: 'session.output_audio.delta', delta: voicedPcm });
+          if (!noTranscript) {
+            emit({ type: 'session.output_transcript.delta', delta: replyText.slice(6), start_ms: 200, end_ms: 400 });
+          }
+          for (let i = 0; i < 15; i++) emit({ type: 'session.output_audio.delta', delta: quietPcm });
+        });
+      } else {
+        assert.equal(event.type, 'session.close');
+        queueMicrotask(() => {
+          if (loseFinalUsage) socket.dispatchEvent(new Event('close'));
+          else emit({ type: 'session.closed', reason: 'close_requested', usage: { seconds: usageSeconds } });
+        });
+      }
     };
     return { status: 101, webSocket: socket };
   }
@@ -77,17 +103,10 @@ function providerFixture({
       const flagged = capturedRequest ? flaggedOutput : flaggedInput;
       return Response.json({ results: input.map(() => ({ flagged })) });
     }
-    if (path.endsWith('/responses')) {
-      capturedRequest = JSON.parse(request.body);
-      if (outage) return new Response(null, { status: 502 });
-      return Response.json({
-        status: 'completed', usage: { input_tokens: 378, output_tokens: 31 },
-        output: noChatText ? [] : [{ type: 'message', content: [{ type: 'output_text', text: replyText }] }],
-      });
-    }
-    if (path.endsWith('/realtime')) {
-      assert.equal(new URL(url).searchParams.get('model'), 'gpt-realtime-2.1-mini');
-      return fakeVoice();
+    if (path === LIVE_PATH) {
+      assert.equal(new URL(url).search, '');
+      assert.equal(request.headers.get('Upgrade'), 'websocket');
+      return outage ? new Response(null, { status: 502 }) : fakeVoice();
     }
     throw new Error(`Unexpected provider call ${path}`);
   };
@@ -200,7 +219,7 @@ test('excess public requests cannot reserve budget or reach OpenAI', async () =>
   assert.deepEqual(app.fixture.calls, []);
 });
 
-test('public follow-ups use fixed topics with Sol Low and return moderated text and matching speech', async () => {
+test('fixed topics use GPT-Live and return moderated transcripts with Cedar audio', async () => {
   const app = setup();
   assert.equal((await app.request(TOPIC_PATH, { body: FIRST_TOPIC })).status, 200);
   const answer = await app.request(TOPIC_PATH, { body: { topic: 'reindeer_food', recent: ['reindeer'] } });
@@ -210,26 +229,22 @@ test('public follow-ups use fixed topics with Sol Low and return moderated text 
   assert.equal('transcript' in data, false);
   assert.equal(new DataView(fromBase64(data.audio).buffer).getUint32(24, true), 24_000);
   const chat = app.fixture.chat();
-  assert.equal(chat.model, 'gpt-6.2-sol');
-  assert.deepEqual(chat.reasoning, { effort: 'low' });
-  assert.equal(chat.store, false);
-  assert.equal(chat.input.length, 2);
-  assert.deepEqual(JSON.parse(chat.input.at(-1).content), { topic: 'reindeer_food', recent: ['reindeer'] });
-  assert.deepEqual(app.fixture.calls, Array(2).fill(['/v1/responses', '/v1/moderations', '/v1/realtime']).flat());
-  assert.ok(app.book.budget.get('total') < TURN_RESERVATION * 2);
+  assert.equal(chat.model, 'gpt-live-1.1');
+  assert.match(chat.instructions, /麋鹿.*地衣/);
+  assert.deepEqual(app.fixture.calls, Array(2).fill([LIVE_PATH, '/v1/moderations']).flat());
+  assert.equal(app.book.budget.get('total'), 5_000);
   assert.equal(app.book.budget.size, 1);
 });
 
-test('an empty model output falls back to the matched question before moderation and speech', async () => {
-  const app = setup({ noChatText: true });
+test('an empty Live transcript falls back to approved topic text without playing unreviewed audio', async () => {
+  const app = setup({ noTranscript: true });
   const body = { topic: 'reindeer_flight', recent: ['reindeer_food'] };
   const response = await app.request(TOPIC_PATH, { body });
   assert.equal(response.status, 200);
   const { reply, audio } = await response.json();
   assert.match(reply, /童話.*會飛.*不會飛/);
-  assert.ok(audio);
-  assert.deepEqual(JSON.parse(app.fixture.chat().input.at(-1).content), body);
-  assert.deepEqual(app.fixture.calls, ['/v1/responses', '/v1/moderations', '/v1/realtime']);
+  assert.equal(audio, null);
+  assert.deepEqual(app.fixture.calls, [LIVE_PATH]);
 });
 
 test('flagged output gives a grown-up safety reply', async () => {
@@ -238,13 +253,14 @@ test('flagged output gives a grown-up safety reply', async () => {
   const data = await answer.json();
   assert.equal(data.endSession, true);
   assert.match(data.reply, /信任的大人/);
+  assert.equal(data.audio, null);
 });
 
-test('speech that does not read the moderated text is discarded', async () => {
-  const app = setup({ incorrectAudio: true });
+test('speech with unapproved details is withheld rather than playing the original audio', async () => {
+  const app = setup({ replyText: '我的學校叫測試國小。' });
   const answer = await app.request(TOPIC_PATH, { body: FIRST_TOPIC });
   const data = await answer.json();
-  assert.equal(data.reply, SANTA);
+  assert.doesNotMatch(data.reply, /測試國小/);
   assert.equal(data.audio, null);
 });
 
@@ -253,7 +269,7 @@ test('budget is reserved before any provider calls, including under simultaneous
   const turns = await Promise.all(Array.from({ length: 8 }, () => app.request(TOPIC_PATH, { body: FIRST_TOPIC })));
   assert.equal(turns.filter((response) => response.status === 200).length, 1);
   assert.equal(turns.filter((response) => response.status === 429).length, 7);
-  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 1);
+  assert.equal(app.fixture.calls.filter((path) => path === LIVE_PATH).length, 1);
   assert.ok(app.book.budget.get('total') <= APPLICATION_LIMIT);
 });
 
@@ -262,7 +278,14 @@ test('unconfirmed provider failure is charged at the reserved amount with no pai
   const response = await app.request(TOPIC_PATH, { body: FIRST_TOPIC });
   assert.equal(response.status, 503);
   assert.equal(app.book.budget.get('total'), TURN_RESERVATION);
-  assert.deepEqual(app.fixture.calls, ['/v1/responses']);
+  assert.deepEqual(app.fixture.calls, [LIVE_PATH]);
+});
+
+test('a complete reply can play after an unconfirmed close while its full cost stays reserved', async () => {
+  const app = setup({ loseFinalUsage: true });
+  const result = await (await app.request(TOPIC_PATH, { body: FIRST_TOPIC })).json();
+  assert.ok(result.audio);
+  assert.equal(app.book.budget.get('total'), TURN_RESERVATION);
 });
 
 test('obvious contact information is stripped while subsequent story details are kept', () => {
@@ -287,7 +310,7 @@ test('adult free conversation uses the existing key only when its route is enabl
   assert.deepEqual(await (await app.request('open-chat/status', { method: 'GET' })).json(), { available: true });
 });
 
-test('an arbitrary question and recent follow-up context reach the dedicated text model and speech', async () => {
+test('an arbitrary question and recent text context reach the same GPT-Live session that speaks', async () => {
   const app = setup({ openChat: true });
   const body = {
     question: '那為什麼雨後比較容易看見？',
@@ -298,25 +321,25 @@ test('an arbitrary question and recent follow-up context reach the dedicated tex
   const result = await response.json();
   assert.ok(result.reply && result.audio);
   const request = app.fixture.chat();
-  assert.equal(request.model, 'gpt-6.2-sol');
-  assert.equal(request.store, false);
-  assert.equal(request.reasoning.effort, 'low');
-  assert.deepEqual(JSON.parse(request.input.at(-1).content), body);
-  assert.deepEqual(app.fixture.calls, ['/v1/moderations', '/v1/responses', '/v1/moderations', '/v1/realtime']);
+  assert.equal(request.model, 'gpt-live-1.1');
+  assert.deepEqual(request.input.filter((item) => item.role !== 'developer').map((item) => [item.role, item.content[0].text]), [
+    ['user', body.history[0].question], ['assistant', body.history[0].reply], ['user', body.question],
+  ]);
+  assert.deepEqual(app.fixture.calls, ['/v1/moderations', LIVE_PATH, '/v1/moderations']);
 });
 
 test('Santa recognizes the story visitor from the first turn and keeps the scene context on follow-ups', async () => {
-  const app = setup({ openChat: true, replyText: '你跟著雪地上的腳印找到木屋，還自己敲了門！' });
+  const app = setup({ openChat: true, replyText: '小萊姆，你跟著雪地腳印找到木屋，還自己敲了門！' });
   const question = '你還記得我怎麼找到這裡的嗎？';
   const first = await (await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } })).json();
-  const firstPrompt = app.fixture.chat().input[0].content;
+  const firstPrompt = app.fixture.chat().instructions;
   assert.match(first.reply, /^小萊姆，/);
   assert.ok(first.audio);
   const followUp = await app.request(OPEN_CHAT_PATH, {
     body: { question: '找到之後呢？', history: [{ question, reply: first.reply }] },
   });
   assert.equal(followUp.status, 200);
-  for (const context of [firstPrompt, app.fixture.chat().input[0].content]) {
+  for (const context of [firstPrompt, app.fixture.chat().instructions]) {
     assert.match(context, /小萊姆/);
     assert.match(context, /雪地.*腳印.*木屋.*敲門/);
     assert.match(context, /祝福/);
@@ -335,7 +358,7 @@ test('asking about the story nickname works and unknown names are still filtered
   for (const question of ['我叫小萊姆張三。', '我叫小萊姆，電話是 0912-345-678。', '我叫測試娃。']) {
     assert.equal((await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } })).status, 422);
   }
-  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 2);
+  assert.equal(app.fixture.calls.filter((path) => path === LIVE_PATH).length, 2);
 });
 
 test('the story context leaves space for the full supported question and history', async () => {
@@ -344,7 +367,11 @@ test('the story context leaves space for the full supported question and history
   const history = Array.from({ length: 3 }, () => ({ question, reply: '𠮷'.repeat(56) }));
   const response = await app.request(OPEN_CHAT_PATH, { body: { question, history } });
   assert.equal(response.status, 200);
-  assert.deepEqual(JSON.parse(app.fixture.chat().input[1].content), { question, history });
+  const items = app.fixture.chat().input.filter((item) => item.role !== 'developer');
+  assert.equal(items.length, 7);
+  assert.equal(items.at(-1).content[0].text, question);
+  assert.deepEqual(items.filter((item) => item.role === 'assistant').map((item) => item.content[0].text),
+    history.map((turn) => turn.reply));
 });
 
 test('free chat discards private or oversized input and audio before touching the ledger or OpenAI', async () => {
@@ -372,11 +399,12 @@ test('free chat stops for a grown-up when the question is flagged, before genera
   const result = await response.json();
   assert.equal(result.endSession, true);
   assert.match(result.reply, /大人/);
-  assert.deepEqual(app.fixture.calls, ['/v1/moderations', '/v1/realtime']);
+  assert.equal(result.audio, null);
+  assert.deepEqual(app.fixture.calls, ['/v1/moderations']);
 });
 
 test('free chat can describe the fictional North Pole home without redacting the answer', async () => {
-  const app = setup({ openChat: true, replyText: '我住在很遠很遠的北極唷！那裡到處都是雪。' });
+  const app = setup({ openChat: true, replyText: '小萊姆，北極是我在故事裡的家。那裡到處都是雪！' });
   const question = '老公公你住在哪裡？';
   const answer = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
   assert.equal(answer.status, 200);
@@ -395,6 +423,6 @@ test('free questions and fixed topics reserve against the same budget', async ()
     app.request(TOPIC_PATH, { body: FIRST_TOPIC }),
   ]);
   assert.deepEqual(turns.map((turn) => turn.status).sort(), [200, 429]);
-  assert.equal(app.fixture.calls.filter((path) => path.endsWith('/responses')).length, 1);
+  assert.equal(app.fixture.calls.filter((path) => path === LIVE_PATH).length, 1);
   assert.ok(app.book.budget.get('total') <= APPLICATION_LIMIT);
 });

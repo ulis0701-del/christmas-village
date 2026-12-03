@@ -8,7 +8,7 @@
 
 > 小萊姆，聖誕快樂！你自己跟著雪地腳印找到木屋了。遇到新事情，也可以慢慢試。爺爺替你加油！
 
-第一段祝福預先用 OpenAI 的 Cedar 聲線錄製，沿用即時聊天的台灣華語長者語氣。嘴型取自 Blender 裡聖誕老公公的原有骨架，跟著新配音調整。新的字幕及重播時間在 [timing.json](docs/assets/santa-cedar-v1/timing.json)。配音改稿時，在原始工作區用 `tools/build-online-cedar-greeting.mjs` 與新版錄音重新產生 `visit.mp4` 和 `timing.json`。
+第一段祝福預先用 GPT-Live-1.1 的 Cedar 聲線錄製，沿用即時聊天的台灣華語長者語氣。嘴型取自 Blender 裡聖誕老公公的原有骨架，跟著新配音調整。字幕及重播時間在 [timing.json](docs/assets/santa-live-v1/timing.json)。配音改稿時，在原始工作區用 `tools/build-online-cedar-greeting.mjs` 與新版錄音重新產生 `visit.mp4` 和 `timing.json`。
 
 ## 語音對話
 
@@ -18,7 +18,7 @@
 
 自由聊天可以問一般問題，例如「為什麼天空是藍色的？」和「那晚上為什麼會變黑？」瀏覽器在本機辨識華語，送出問題文字和最近三輪的前文。伺服器在每輪提供固定的故事背景，讓老公公認得小萊姆，記得他跟著雪地腳印找到木屋、敲門並收到祝福。常見的聯絡資料在傳送前會觸發重新提問提示。開啟字幕後，等待回覆時可看到辨識到的問句。應用的對話前文保存在當次頁面的記憶體，伺服器長期紀錄的是預算與保留款編號。
 
-Cloudflare Worker 先檢查輸入，再以 `gpt-6.2-sol` 和 `low` 推理生成適合四歲孩子聽的台灣華語短句。經審核的回答由 `gpt-realtime-2.1-mini` 的 Cedar 聲線讀出。如果語音暫時無法播放，會顯示回答文字。自由問答使用 `/open-chat/status` 和 `/open-chat/turn`，由 `OPEN_CHAT_ENABLED` 啟用。原有的 `/public-voice` 仍供舊頁面與固定話題模式使用。
+Cloudflare Worker 檢查輸入後，為每輪開啟一個短暫的 `gpt-live-1.1` 語音工作階段，由 Cedar 聲線答覆。工作階段收到辨識文字和伺服器產生的靜音訊號，麥克風錄音留在裝置。語音通過文字審核才送回瀏覽器。如果語音暫時無法播放，會顯示回答文字。自由問答使用 `/open-chat/status` 和 `/open-chat/turn`，由 `OPEN_CHAT_ENABLED` 啟用。`/public-voice` 供固定話題模式使用。 [GPT-Live-1.1 文件](https://developers.openai.com/api/docs/models/gpt-live-1.1)
 
 語音聊天需要 HTTPS、支援 WebAssembly SIMD 與 AudioWorklet 的瀏覽器，以及麥克風權限。完整華語辨識器和模型合計約 40 MB，由同一網站提供，首次開始聊天才載入。 [辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 
@@ -27,7 +27,7 @@ Cloudflare Worker 先檢查輸入，再以 `gpt-6.2-sol` 和 `low` 推理生成�
 - GitHub Pages 由 `main` 的 `/docs` 發布。語音 API 位於 [Cloudflare Worker](worker/worker.mjs)，使用綁定的 SQLite Durable Object 保留應用預算。
 - `OPEN_CHAT_ENABLED` 控制成人自由對話，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
 - 在 Worker 的 Secrets 增加獨立專案使用的 `OPENAI_API_KEY`。公開對話透過 Cloudflare 限制同一來源短時間內的請求量。
-- `$10 USD` 為這個應用部署的累計預算。每輪在產生回覆前先原子保留上界，完成後按保守單價與實際文字用量結算。網路中斷或用量不明時保留原估，額度不足時會停止接受新輪次。OpenAI 費率變動時同步檢查 `worker/openai.mjs` 的成本上界。 [OpenAI API 費率](https://developers.openai.com/api/docs/pricing)
+- `$10 USD` 為這個應用部署的累計預算。每輪在產生回覆前先保留上界，按 GPT-Live 確認的工作階段秒數結算。用量不明時保留原估，額度不足時會停止接受新輪次。OpenAI 費率變動時同步檢查 `worker/live.mjs` 的成本上界。 [OpenAI API 費率](https://developers.openai.com/api/docs/pricing)
 
 ```sh
 node --test
