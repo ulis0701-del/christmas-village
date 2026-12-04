@@ -334,6 +334,18 @@ test('an arbitrary question and recent text context reach the same GPT-Live sess
   assert.deepEqual(app.fixture.calls, ['/v1/moderations', LIVE_PATH, '/v1/moderations']);
 });
 
+test('the final voice instruction lets an explicit follow-up ask for more detail', async () => {
+  const app = setup({ openChat: true, replyText: '你從村口跟著雪地腳印走來。看到木屋後，你自己敲了門。' });
+  const answer = await app.request(OPEN_CHAT_PATH, {
+    body: { question: '請詳細說說我是怎麼找到這裡的？', history: [] },
+  });
+  assert.equal(answer.status, 200);
+  assert.ok((await answer.json()).audio);
+  const guidance = app.fixture.chat().input.at(-1).content[0].text;
+  assert.match(guidance, /詳細.*兩句.*具體細節/u);
+  assert.match(guidance, /4 到 7 字/u);
+});
+
 test('free chat resolves an animal-story follow-up and keeps a real lost-in-the-snow question', async () => {
   const history = [{ question: '麋鹿冬天吃什麼？', reply: '牠們愛吃地衣。' }];
   for (const [question, expected] of [
@@ -407,6 +419,26 @@ test('free chat discards private or oversized input and audio before touching th
   ]) {
     const response = await app.request(OPEN_CHAT_PATH, { body });
     assert.ok([400, 422].includes(response.status));
+  }
+  assert.deepEqual(app.fixture.calls, []);
+  assert.equal(app.book.budget.get('total'), 0);
+});
+
+test('spoken contact labels are filtered even if phone digits stay in Mandarin', async () => {
+  const app = setup({ openChat: true });
+  for (const phrase of [
+    '我的手機號碼是零九零零零零零零零零',
+    '我的聯絡方式：零九零零零零零零零零',
+    '我手机号码零九零零零零零零零零',
+  ]) {
+    for (const body of [
+      { question: phrase, history: [] },
+      { question: '天上的星星怎麼亮的？', history: [{ question: phrase, reply: '我們聊星星吧。' }] },
+    ]) {
+      const response = await app.request(OPEN_CHAT_PATH, { body });
+      assert.equal(response.status, 422);
+      assert.deepEqual(await response.json(), { error: 'private_question' });
+    }
   }
   assert.deepEqual(app.fixture.calls, []);
   assert.equal(app.book.budget.get('total'), 0);

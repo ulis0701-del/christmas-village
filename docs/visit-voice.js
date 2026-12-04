@@ -1,9 +1,9 @@
 import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
-} from './open-chat-turn.js?v=8';
+} from './open-chat-turn.js?v=9';
 import { recordSpeech } from './voice-recorder.js?v=9';
-import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=9';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=10';
 import { resolveReindeerHomophone } from './voice-context.js?v=1';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
@@ -113,6 +113,12 @@ function cancelTurn() {
   stopSpeaker();
 }
 
+function finishTurn(controller, resume) {
+  if (operation !== controller) return;
+  operation = null;
+  if (resume && inRoom && chatActive && !document.hidden) void doTurn({ automatic: true });
+}
+
 function clearSession({ keepReply = false } = {}) {
   cancelTurn();
   options.open = false;
@@ -143,10 +149,8 @@ function getReady() {
     .then((route) => {
       if (!route) readiness = null;
       voiceRoute = route;
-      if (route === OPEN_ROUTE) {
-        voiceNote.textContent = 'AI 語音 · 18+';
-        openVoiceNote.hidden = false;
-      }
+      voiceNote.textContent = route === OPEN_ROUTE ? 'AI 語音 · 18+' : 'AI 語音';
+      openVoiceNote.hidden = route !== OPEN_ROUTE;
       return route;
     });
   return readiness;
@@ -393,6 +397,12 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
       showPhase('idle', errors.budget_limit);
       return;
     }
+    if (error.message === 'voice_unavailable') {
+      readiness = null;
+      voiceRoute = null;
+      speechListener?.dispose();
+      speechListener = null;
+    }
     if (phase === 'recognizing' || phase === 'loading') {
       speechListener?.dispose();
       speechListener = null;
@@ -403,10 +413,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
       showPhase('idle', errors[error.message] ?? genericError, error.message === 'bad_topic');
     }
   } finally {
-    if (operation === controller) {
-      operation = null;
-      if (continueChat && inRoom && chatActive && !document.hidden) void doTurn({ automatic: true });
-    }
+    finishTurn(controller, continueChat);
   }
 }
 
@@ -425,15 +432,19 @@ endChat.addEventListener('click', () => {
 });
 listenAgain.addEventListener('click', async () => {
   if (!hasAudio(lastReply) || !inRoom || (phase !== 'idle' && phase !== 'recording')) return;
+  const wasListening = phase === 'recording';
   options.open = false;
   cancelTurn();
   readyAudio();
   chatActive = true;
   const controller = new AbortController();
   operation = controller;
+  let resume = false;
   try {
     const played = await readReply(lastReply, controller);
-    if (!controller.signal.aborted) {
+    if (controller.signal.aborted || !inRoom) return;
+    resume = wasListening && played;
+    if (!resume) {
       chatActive = false;
       showPhase('idle', played ? initialPrompt : playbackNotice(lastReply));
     }
@@ -443,7 +454,7 @@ listenAgain.addEventListener('click', async () => {
       showPhase('idle', genericError);
     }
   } finally {
-    if (operation === controller) operation = null;
+    finishTurn(controller, resume);
   }
 });
 

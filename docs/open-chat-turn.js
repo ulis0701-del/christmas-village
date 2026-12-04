@@ -4,7 +4,8 @@ export const OPEN_CHAT_REPLY_LIMIT = 56;
 export const OPEN_CHAT_BYTE_LIMIT = 4_096;
 export const OPEN_CHAT_CAPTURE_SECONDS = 18;
 
-const privateDetails = /(?:我(?:的名字)?叫|我的(?:名字|[電电][話话]|手[機机]|住址|地址|[學学]校)(?:是|叫|在)|我(?:家)?住在|我家在|我[讀读](?:的是|在|的[學学]校)|https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\p{Nd}[\s()（）+＋-]*){6,})/iu;
+const privateDetails = /(?:我(?:的名字)?叫|我的(?:名字|住址|地址|[學学]校)(?:是|叫|在)|我(?:家)?住在|我家在|我[讀读](?:的是|在|的[學学]校)|https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\p{Nd}[\s()（）+＋-]*){6,})/iu;
+const privateContact = /我(?:的)?(?:[聯联][絡络]方式|(?:[電电][話话]|手[機机]|[聯联][絡络][電电][話话])(?:[號号][碼码])?)\s*(?:是|叫|在|[:：]|(?=[零〇一二三四五六七八九幺\p{Nd}]))/u;
 const storyNameReference = /(?:我(?:的名字)?叫|我的名字是)\s*(?:小[萊莱]姆|[什甚][麼么麽](?:名字)?)(?:[嗎吗呢呀啊喔唷])?(?=\s*(?:[，。！？、,.!?；;]|$))/gu;
 
 export function readOpenQuestion(value, limit = OPEN_CHAT_QUESTION_LIMIT) {
@@ -12,7 +13,8 @@ export function readOpenQuestion(value, limit = OPEN_CHAT_QUESTION_LIMIT) {
   const text = value.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
   if (!/[\p{L}\p{Nd}]/u.test(text) || Array.from(text).length > limit) return { error: 'bad_question' };
   // A question about the fixed story name is allowed. Check the rest of the utterance for private details.
-  if (privateDetails.test(text.normalize('NFKC').replace(storyNameReference, ' '))) {
+  const screened = text.normalize('NFKC').replace(storyNameReference, ' ');
+  if (privateDetails.test(screened) || privateContact.test(screened)) {
     return { error: 'private_question' };
   }
   return { text };

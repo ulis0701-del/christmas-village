@@ -49,7 +49,7 @@ function validTopicTurn(body) {
 
 export function createWorker({ fetchImpl = fetch } = {}) {
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       const origin = request.headers.get('Origin');
       if (origin !== env.SITE_ORIGIN) return new Response(null, { status: 403 });
       const headers = {
@@ -74,12 +74,15 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       if (request.method === 'GET' && path === `${route}/status`) return json({ available: Boolean(apiKey) });
       if (request.method !== 'POST' || path !== `${route}/turn`) return json({ error: 'not_found' }, 404);
       if (!apiKey) return json({ error: 'voice_unavailable' }, 503);
+      const signal = request.signal;
+      const cancelled = () => json({ error: 'turn_cancelled' }, 499);
+      if (signal.aborted) return cancelled();
 
       let turn;
       try {
         turn = await readBody(request, openChat ? OPEN_CHAT_BYTE_LIMIT : MAX_BODY);
       } catch {
-        return json({ error: openChat ? 'bad_question' : 'bad_topic' }, 400);
+        return signal.aborted ? cancelled() : json({ error: openChat ? 'bad_question' : 'bad_topic' }, 400);
       }
       if (openChat) {
         const parsed = readOpenTurn(turn);
@@ -92,30 +95,54 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const id = crypto.randomUUID();
       const timings = [];
       const onTiming = (name, since) => timings.push(`${name};dur=${Math.round(performance.now() - since)}`);
-      try {
-        const { success } = await env.VOICE_RATE_LIMITER.limit({
-          key: request.headers.get('CF-Connecting-IP') || 'unidentified',
-        });
-        if (!success) return json({ error: 'rate_limit' }, 429);
-        const reserveAt = performance.now();
-        const reserved = await budgetRequest(env, 'reserve', id, TURN_RESERVATION);
-        onTiming('budget-reserve', reserveAt);
-        if (reserved.status === 409) return json({ error: 'budget_limit' }, 429);
-        if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
+      async function handleTurn() {
+        try {
+          const { success } = await env.VOICE_RATE_LIMITER.limit({
+            key: request.headers.get('CF-Connecting-IP') || 'unidentified',
+          });
+          if (signal.aborted) return cancelled();
+          if (!success) return json({ error: 'rate_limit' }, 429);
+          const reserveAt = performance.now();
+          const reserved = await budgetRequest(env, 'reserve', id, TURN_RESERVATION);
+          onTiming('budget-reserve', reserveAt);
+          if (reserved.status === 409) return json({ error: 'budget_limit' }, 429);
+          if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
 
-        const respond = openChat ? runOpenConversation : runConversation;
-        const { cost, ...result } = await respond({ apiKey, ...turn, fetchImpl, onTiming });
-        const settleAt = performance.now();
-        const settled = await budgetRequest(env, 'settle', id, cost);
-        onTiming('budget-settle', settleAt);
-        if (!settled.ok) return json({ error: 'budget_unavailable' }, 503);
-        headers['Server-Timing'] = timings.join(', ');
-        headers['Access-Control-Expose-Headers'] = 'Server-Timing';
-        return json(result);
-      } catch {
-        // Any uncertain provider usage keeps the original reservation. Never retry a paid request automatically.
-        return json({ error: 'turn_unavailable' }, 503);
+          let cost = 0;
+          let result;
+          if (!signal.aborted) {
+            const respond = openChat ? runOpenConversation : runConversation;
+            try {
+              const response = await respond({ apiKey, ...turn, fetchImpl, onTiming, signal,
+                onVoiceCost: (amount) => { cost = amount; },
+              });
+              ({ cost, ...result } = response);
+            } catch { /* Usage is tracked independently of whether the reply can be returned. */ }
+          }
+
+          // An uncertain provider failure keeps the full reservation. A free
+          // moderation failure or known Live usage can settle without a reply.
+          if (cost !== undefined) {
+            const settleAt = performance.now();
+            const settled = await budgetRequest(env, 'settle', id, cost);
+            onTiming('budget-settle', settleAt);
+            if (!settled.ok) return json({ error: 'budget_unavailable' }, 503);
+          }
+          if (signal.aborted) return cancelled();
+          if (!result) return json({ error: 'turn_unavailable' }, 503);
+          headers['Server-Timing'] = timings.join(', ');
+          headers['Access-Control-Expose-Headers'] = 'Server-Timing';
+          return json(result);
+        } catch {
+          return signal.aborted ? cancelled() : json({ error: 'turn_unavailable' }, 503);
+        }
       }
+
+      const work = handleTurn();
+      // The browser's cancellation stops generation. Keep the bounded close
+      // handshake and budget settlement alive even after the client disconnects.
+      ctx?.waitUntil(work);
+      return work;
     },
   };
 }

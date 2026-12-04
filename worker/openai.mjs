@@ -19,7 +19,7 @@ const SANTA_RULES = [
   '除了小萊姆這個稱呼，不問、複述或猜測個人資料。不要求保密、保證送禮、評價乖不乖或讓訪客依賴你。',
   '碰到危險、受傷或不適合幼兒的內容，請他找信任的大人。問題聽不懂就請他換個說法。只說回覆內容，不加旁白或連結。無需請其他模型或工具幫忙。',
 ].join('\n');
-const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼、開場和反問。');
+const BEGIN_REPLY = liveMessage('developer', '直接說答案。簡單事實題只答一項，4 到 7 字。短故事說一件事，8 到 10 字。訪客請你多說或詳細解釋時，改用兩句短話，先答重點，再補一個具體細節。需要安全提醒時也可多說。省去稱呼和開場，只有需要澄清時才問一個問題。');
 
 const ADULT_REPLY = '我們先停一下，請身邊信任的大人來陪你，好嗎？';
 const SHORT_REPLY = '爺爺聽見了。你還想跟我分享什麼呢？';
@@ -70,10 +70,12 @@ async function requestJson(send, path, options) {
   return response.json();
 }
 
-async function moderate(send, messages) {
-  const { results } = await requestJson(send, '/moderations', jsonRequest({
+async function moderate(send, messages, signal) {
+  const options = jsonRequest({
     model: 'omni-moderation-latest', input: messages,
-  }));
+  });
+  if (signal) options.signal = AbortSignal.any([signal, AbortSignal.timeout(14_000)]);
+  const { results } = await requestJson(send, '/moderations', options);
   if (!Array.isArray(results) || results.length !== messages.length ||
       results.some((result) => typeof result.flagged !== 'boolean')) {
     throw new Error('Incomplete moderation result');
@@ -89,13 +91,15 @@ function safetyReply(cost) {
   return { cost, reply: ADULT_REPLY, audio: null, endSession: true };
 }
 
-async function voiceTurn(send, { instructions, input, fallback, limit, onTiming }) {
+async function voiceTurn(send, { instructions, input, fallback, limit, onTiming, signal, onVoiceCost }) {
+  signal?.throwIfAborted();
+  onVoiceCost?.(undefined); // Live usage is unknown until the session returns.
   let earlyReview;
   const result = await speakWithLive(send, {
-    instructions, input: [...input, BEGIN_REPLY], onTiming,
+    instructions, input: [...input, BEGIN_REPLY], onTiming, signal,
     onTranscriptReady(candidate) {
       const reviewAt = performance.now();
-      const verdict = moderate(send, [candidate]).then(
+      const verdict = moderate(send, [candidate], signal).then(
         (flagged) => ({ flagged }),
         (error) => ({ failed: true, error }),
       ).finally(() => onTiming?.('moderate-output-prefetch', reviewAt));
@@ -103,6 +107,8 @@ async function voiceTurn(send, { instructions, input, fallback, limit, onTiming 
     },
   });
   const { cost, transcript } = result;
+  onVoiceCost?.(cost);
+  signal?.throwIfAborted();
   if (result.blocked) return safetyReply(cost);
   if (!transcript.trim()) return { cost, reply: fallback, audio: null, endSession: false };
 
@@ -115,7 +121,7 @@ async function voiceTurn(send, { instructions, input, fallback, limit, onTiming 
   const earlier = earlyReview?.candidate === transcript ? await earlyReview.verdict : null;
   if (earlier?.failed) throw earlier.error;
   const useEarlier = earlier && (result.finalized || earlier.flagged);
-  const flagged = useEarlier ? earlier.flagged : await moderate(send, [transcript]);
+  const flagged = useEarlier ? earlier.flagged : await moderate(send, [transcript], signal);
   onTiming?.('moderate-output', outputAt);
   if (flagged) return safetyReply(cost);
 
@@ -124,7 +130,7 @@ async function voiceTurn(send, { instructions, input, fallback, limit, onTiming 
   return { cost, reply, audio, endSession: false };
 }
 
-export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch, onTiming }) {
+export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch, onTiming, signal, onVoiceCost }) {
   const send = upstream(apiKey, fetchImpl);
   const answer = QUESTION_REPLIES[topic];
   const hints = [SANTA_RULES];
@@ -132,24 +138,24 @@ export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch
   if (answer) hints.push('這輪可用的回答要點：' + answer);
   return voiceTurn(send, {
     instructions: hints.join('\n'), input: [liveMessage('user', TOPIC_LABELS[topic])],
-    fallback: answer ?? SHORT_REPLY, limit: 42, onTiming,
+    fallback: answer ?? SHORT_REPLY, limit: 42, onTiming, signal, onVoiceCost,
   });
 }
 
-export async function runOpenConversation({ apiKey, question, history, fetchImpl = fetch, onTiming }) {
+export async function runOpenConversation({ apiKey, question, history, fetchImpl = fetch, onTiming, signal, onVoiceCost }) {
   const send = upstream(apiKey, fetchImpl);
   const understood = prepareVoiceQuestion(resolveReindeerHomophone(question, history));
   const recent = history.map((turn) => ({ ...turn, question: prepareVoiceQuestion(turn.question) }));
   const messages = [...recent.flatMap((turn) => [turn.question, turn.reply]), understood];
   const inputAt = performance.now();
-  const flagged = await moderate(send, messages);
+  const flagged = await moderate(send, messages, signal);
   onTiming?.('moderate-input', inputAt);
   if (flagged) return safetyReply(0);
 
   const input = recent.flatMap((turn) => [liveMessage('user', turn.question), liveMessage('assistant', turn.reply)]);
   input.push(liveMessage('user', understood));
   return voiceTurn(send, {
-    instructions: SANTA_RULES, input, limit: OPEN_CHAT_REPLY_LIMIT, onTiming,
+    instructions: SANTA_RULES, input, limit: OPEN_CHAT_REPLY_LIMIT, onTiming, signal, onVoiceCost,
     fallback: history.length === 0 ? SALUTATION + TRY_AGAIN : TRY_AGAIN,
   });
 }

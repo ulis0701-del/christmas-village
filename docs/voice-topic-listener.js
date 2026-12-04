@@ -1,5 +1,7 @@
 import { heardTopic } from './voice-keywords.js?v=6';
 
+const conversationalOpener = /^(?:(?:[聖圣][誕诞])?老公公|[爺爷]{2})?[，、,\s]*(?:[請请][問问])?你(?:知道|[聽听][過过]|猜得到)[嗎吗呢]$/u;
+
 export function repairStoryWords(text) {
   return text.replace(/小[莱來来]姆/gu, '小萊姆')
     .replace(/[聖圣][誕诞旦]老公公/gu, '聖誕老公公')
@@ -9,7 +11,8 @@ export function repairStoryWords(text) {
 
 export function hasQuestionEnding(draft) {
   const line = draft.trim().replace(/[。？！!?]+$/u, '');
-  return line.length >= 5 && /(?:[嗎吗呢]|[吃喝](?:什|甚)[麼么麽]|怎[麼么麽][辦办]|哪[裡里]|[誰谁]來)$/u.test(line);
+  return line.length >= 5 && !conversationalOpener.test(line) &&
+    /(?:[嗎吗呢]|[吃喝](?:什|甚)[麼么麽]|怎[麼么麽][辦办]|哪[裡里]|[誰谁]來)$/u.test(line);
 }
 
 function createListener(url, loadTimeout, decodeTimeout, result, streaming = false) {

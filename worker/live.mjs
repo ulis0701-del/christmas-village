@@ -31,21 +31,34 @@ export function liveMessage(role, text) {
   };
 }
 
-export async function speakWithLive(send, { instructions, input, onTiming, onTranscriptReady }) {
+const noVoice = (cost, blocked = false) => ({ cost, transcript: '', audio: null, blocked });
+
+export async function speakWithLive(send, { instructions, input, onTiming, onTranscriptReady, signal }) {
+  if (signal?.aborted) return noVoice(0);
   const connectAt = performance.now();
   const controller = new AbortController();
   const connectTimer = setTimeout(() => controller.abort(), 9_000);
+  const cancelConnect = () => controller.abort(signal.reason);
   let upgrade;
+  signal?.addEventListener('abort', cancelConnect, { once: true });
   try {
     upgrade = await send('/live/sessions', {
       headers: { Upgrade: 'websocket' }, signal: controller.signal,
     });
+  } catch (error) {
+    if (signal?.aborted) return noVoice(0); // No session.start command was sent.
+    throw error;
   } finally {
     clearTimeout(connectTimer);
+    // Once upgraded, the established socket needs its own close handshake.
+    signal?.removeEventListener('abort', cancelConnect);
     onTiming?.('live-connect', connectAt);
   }
   const socket = upgrade.webSocket;
-  if (upgrade.status !== 101 || !socket) throw new Error('GPT-Live connection failed');
+  if (upgrade.status !== 101 || !socket) {
+    if (signal?.aborted) return noVoice(0);
+    throw new Error('GPT-Live connection failed');
+  }
 
   return new Promise((resolve, reject) => {
     const handshakeAt = performance.now();
@@ -77,6 +90,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       clearTimeout(deadline);
       clearTimeout(closeTimer);
       clearInterval(tick);
+      signal?.removeEventListener('abort', cancelTurn);
       if (closingAt !== undefined) onTiming?.('live-finalize', closingAt);
       try { socket.close(1000, 'Voice turn finished'); } catch { /* Transport already closed. */ }
       if (error) reject(error);
@@ -86,7 +100,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
     function collected(seconds, blocked = false, finalized = false) {
       const cost = Number.isFinite(seconds) && seconds >= 0 && seconds <= RESERVED_SECONDS
         ? costFor(seconds) : TURN_RESERVATION;
-      if (!complete || blocked) return { cost, transcript: '', audio: null, blocked };
+      if (!complete || blocked) return noVoice(cost, blocked);
       const begin = Math.max(0, firstVoice - 120 * BYTES_PER_MS);
       const end = Math.min(written, endVoice + 220 * BYTES_PER_MS);
       return {
@@ -105,10 +119,24 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       complete = hasCompleteReply;
       clearTimeout(deadline);
       clearInterval(tick);
+      clearTimeout(closeTimer);
       closingAt = performance.now();
       if (startedAt !== undefined) onTiming?.('live-output', startedAt);
       closeTimer = setTimeout(() => finish(null, collected()), FINALIZE_MS);
       try { sendEvent({ type: 'session.close' }); } catch { finish(null, collected()); }
+    }
+
+    function cancelTurn() {
+      // The response is abandoned, but final usage is still needed. During the
+      // startup handshake wait briefly for session.started before sending close.
+      complete = false;
+      if (closing || ended) return;
+      if (startedAt !== undefined) {
+        requestClose(false);
+      } else {
+        clearTimeout(deadline);
+        closeTimer = setTimeout(() => finish(null, collected()), FINALIZE_MS);
+      }
     }
 
     function clockVoice() {
@@ -204,32 +232,38 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
             }
             startedAt = performance.now();
             onTiming?.('live-start', handshakeAt);
-            tick = setInterval(clockVoice, FRAME_MS);
-            clockVoice();
+            if (signal?.aborted) requestClose(false);
+            else {
+              tick = setInterval(clockVoice, FRAME_MS);
+              clockVoice();
+            }
             break;
           case 'session.output_audio.delta':
-            if (!closing || complete) collectAudio(event.delta);
+            if (!signal?.aborted && (!closing || complete)) collectAudio(event.delta);
             break;
           case 'session.output_transcript.delta':
-            collectTranscript(event);
+            if (!signal?.aborted) collectTranscript(event);
             break;
           case 'session.closed':
             finish(null, collected(event.usage?.seconds, event.reason === 'content', event.reason === 'close_requested'));
             break;
           case 'error':
-            throw new Error('GPT-Live event rejected');
+            if (!signal?.aborted) throw new Error('GPT-Live event rejected');
+            break;
         }
       } catch (error) {
         finish(error);
       }
     });
     socket.addEventListener('close', () => {
-      if (complete) finish(null, collected());
+      if (complete || signal?.aborted) finish(null, collected());
       else finish(new Error('GPT-Live connection closed'));
     });
     socket.addEventListener('error', () => finish(new Error('GPT-Live connection interrupted')));
     try {
       socket.accept();
+      if (signal?.aborted) return finish(null, noVoice(0));
+      signal?.addEventListener('abort', cancelTurn, { once: true });
       sendEvent({ type: 'session.start', session: {
         model: MODEL, instructions, input, store: false,
         audio: { format: { type: 'audio/pcm', rate: RATE }, output: { voice: VOICE } },

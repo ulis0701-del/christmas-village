@@ -42,6 +42,16 @@ test('a clear question ending can be recognized without a question particle', ()
   }
 });
 
+test('a conversational opener leaves time to finish the actual question', () => {
+  let draft = '聖誕老公公，你知道吗';
+  const window = createSpeechWindow(RECORD_RATE, 18, () => hasQuestionEnding(draft));
+  assert.equal(feed(window, .8, .018).heard, true);
+  assert.equal(feed(window, .8, 0).done, false);
+  draft = '聖誕老公公你知道嗎麋鹿每年都會換鹿角嗎';
+  assert.equal(feed(window, .6, .018).done, false);
+  assert.equal(feed(window, .68, 0).done, true);
+});
+
 test('a short tap and a steady background at microphone startup do not count as speech', () => {
   const window = createSpeechWindow(RECORD_RATE, 18);
   assert.equal(feed(window, .48, .006).heard, false);
