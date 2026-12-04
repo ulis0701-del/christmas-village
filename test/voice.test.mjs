@@ -336,7 +336,7 @@ test('an arbitrary question and recent text context reach the same GPT-Live sess
 
 test('explicit elaboration uses a different voice instruction while ordinary questions stay brief', async () => {
   for (const [question, expected] of [
-    ['請詳細說說我是怎麼找到這裡的？', /詳細.*兩句.*具體細節/u],
+    ['請詳細說說我是怎麼找到這裡的？', /詳細.*一句.*具體細節/u],
     ['麋鹿冬天吃什麼？', /直接說一句.*4 到 7 字/u],
     ['不用多說一點，告訴我麋鹿吃什麼就好。', /直接說一句.*4 到 7 字/u],
   ]) {
