@@ -1,9 +1,9 @@
 import { TOPIC_LABELS } from '../docs/voice-topics.js';
 import { OPEN_CHAT_REPLY_LIMIT, readOpenQuestion } from '../docs/open-chat-turn.js';
 import { prepareVoiceQuestion, resolveReindeerHomophone } from '../docs/voice-context.js';
-import { liveMessage, speakWithLive } from './live.mjs';
+import { liveMessage, speakWithLive, TURN_RESERVATION } from './live.mjs';
 
-export { TURN_RESERVATION } from './live.mjs';
+export { TURN_RESERVATION };
 
 const PROVIDER = 'https://api.openai.com/v1';
 const GUEST = '小萊姆';
@@ -21,9 +21,12 @@ const SANTA_RULES = [
 ].join('\n');
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
 const DETAIL_REPLY = liveMessage('developer', '詳細回答時用一句完整的話，約 18 到 24 字。先說重點，再在同一句補一個具體細節。第一個句號就停。');
-const detailRequest = /(?:多[說说講讲](?:[一1]?[點点句些])|[詳详][細细]|一步一步|[兩两二三23]句[話话])/u;
-const briefRequest = /(?:不用|不要|不必|[別别])\s*(?:多[說说講讲]|[詳详][細细])|只用一句/u;
+const LEAD_REPLY = liveMessage('developer', '現在只說最重要的答案，用一句約 6 到 10 字的完整短話。說完立刻安靜。把例子和其他細節留給下一段。省去稱呼和開場。');
+const FOLLOWUP_REPLY = liveMessage('developer', '上一句已回答重點。接著用一句約 12 到 22 字的話補一個新原因或例子。直接說新內容，說完就停。');
+const detailRequest = /(?:多[說说講讲](?:[一1]?[點点句些])|[詳详][細细]|一步一步|[兩两二三23]句[話话]|[舉举](?:[一1][個个])?例)/u;
+const briefRequest = /(?:不用|不要|不必|不需要|[別别])\s*(?:多[說说講讲]|[詳详][細细]|[舉举](?:[一1][個个])?例)|只用一句/u;
 const detailOpener = /^(?:你)?(?:可以|能不能|[請请])?\s*(?:再)?多[說说講讲]\s*[一1]?[點点些]\s*[，、,]?\s*(?=.{5})/u;
+const explanationOpener = /^(?:你)?(?:可以|可不可以|能不能|[請请])?\s*(?:再)?(?:[詳详][細细](?:地)?(?:[說说][明說说]|[講讲]解|解[釋释])|[舉举](?:[一1][個个])?例(?:[說说]明)?|一步一步[說说]明)[，、,：:\s]*(?=.{4})/u;
 
 const ADULT_REPLY = '我們先停一下，請身邊信任的大人來陪你，好嗎？';
 const SHORT_REPLY = '爺爺聽見了。你還想跟我分享什麼呢？';
@@ -149,7 +152,13 @@ export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch
   });
 }
 
-export async function runOpenConversation({ apiKey, question, history, fetchImpl = fetch, onTiming, signal, onVoiceCost }) {
+export function wantsVoiceDetail(question) {
+  return detailRequest.test(question) && !briefRequest.test(question);
+}
+
+export async function runOpenConversation({
+  apiKey, question, history, fetchImpl = fetch, onTiming, signal, onVoiceCost, onPart, leadOnly = false,
+}) {
   const send = upstream(apiKey, fetchImpl);
   const understood = prepareVoiceQuestion(resolveReindeerHomophone(question, history));
   const recent = history.map((turn) => ({ ...turn, question: prepareVoiceQuestion(turn.question) }));
@@ -160,11 +169,41 @@ export async function runOpenConversation({ apiKey, question, history, fetchImpl
   if (flagged) return safetyReply(0);
 
   const input = recent.flatMap((turn) => [liveMessage('user', turn.question), liveMessage('assistant', turn.reply)]);
-  const detailed = detailRequest.test(understood) && !briefRequest.test(understood);
+  const detailed = wantsVoiceDetail(understood);
   input.push(liveMessage('user', detailed ? understood.replace(detailOpener, '') : understood));
-  return voiceTurn(send, {
+  const settings = {
     instructions: SANTA_RULES, input, limit: OPEN_CHAT_REPLY_LIMIT,
-    guidance: detailed ? DETAIL_REPLY : BEGIN_REPLY, onTiming, signal, onVoiceCost,
+    onTiming, signal, onVoiceCost,
     fallback: history.length === 0 ? SALUTATION + TRY_AGAIN : TRY_AGAIN,
+  };
+  const hasSeparateLead = onPart || leadOnly;
+  const guidance = hasSeparateLead ? LEAD_REPLY : (detailed ? DETAIL_REPLY : BEGIN_REPLY);
+  const leadRequest = understood.replace(detailOpener, '').replace(explanationOpener, '');
+  const leadInput = hasSeparateLead
+    ? [...input.slice(0, -1), liveMessage('user', '先用一句短話回答重點。' + leadRequest)]
+    : input;
+  const lead = await voiceTurn(send, {
+    ...settings, input: leadInput, guidance,
+    onVoiceCost: onPart ? (cost) => onVoiceCost?.(cost ?? TURN_RESERVATION) : onVoiceCost,
   });
+  if (!onPart || !lead.audio || lead.endSession) return lead;
+
+  signal?.throwIfAborted();
+  onPart({ reply: lead.reply, audio: lead.audio });
+  const remaining = OPEN_CHAT_REPLY_LIMIT - Array.from(lead.reply).length;
+  if (remaining < 8) return { cost: lead.cost };
+  const supplement = await voiceTurn(send, {
+    ...settings,
+    input: [...input, liveMessage('assistant', lead.reply), liveMessage('user', '請接著補充一個原因或例子。')],
+    guidance: FOLLOWUP_REPLY,
+    limit: remaining,
+    onVoiceCost: (cost) => onVoiceCost?.(lead.cost + (cost ?? TURN_RESERVATION)),
+  });
+  const cost = lead.cost + supplement.cost;
+  if (supplement.endSession) return { ...supplement, cost };
+  if (supplement.audio && normalizedVoiceText(supplement.reply) !== normalizedVoiceText(lead.reply)) {
+    signal?.throwIfAborted();
+    onPart({ reply: supplement.reply, audio: supplement.audio });
+  }
+  return { cost };
 }

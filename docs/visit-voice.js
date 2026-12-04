@@ -5,6 +5,7 @@ import {
 import { recordSpeech } from './voice-recorder.js?v=11';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=11';
 import { resolveReindeerHomophone } from './voice-context.js?v=2';
+import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=1';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
 
@@ -32,7 +33,6 @@ const returnVillage = document.getElementById('reset-road');
 const subtitle = document.getElementById('santa-subtitle');
 const api = document.querySelector('meta[name="santa-voice-api"]')?.content.replace(/\/$/, '');
 
-const AUDIO_LIMIT = 1_500_000;
 const OPEN_ROUTE = '/open-chat';
 const TOPIC_ROUTE = '/public-voice';
 const errors = {
@@ -72,8 +72,11 @@ let lastReply = null;
 let greetingCues = [];
 let captionsShown = false;
 
-const hasAudio = (response) => typeof response?.audio === 'string' &&
-  response.audio.length > 60 && response.audio.length <= AUDIO_LIMIT;
+function hasAudio(response) {
+  if (response?.parts) return hasAudio(response.parts[0]);
+  return typeof response?.audio === 'string' &&
+    response.audio.length > 60 && response.audio.length <= VOICE_REPLY_AUDIO_LIMIT;
+}
 const playbackNotice = (response) => hasAudio(response) ? replayPrompt : silentReply;
 
 function showCopy() {
@@ -179,10 +182,17 @@ function warmQuestionListener(route) {
 async function postTurn(route, turn, signal) {
   const turnId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const headers = { 'Content-Type': 'application/json', [VOICE_TURN_ID_HEADER]: turnId };
+  if (route === OPEN_ROUTE && typeof ReadableStream === 'function' && 'body' in Response.prototype) {
+    headers.Accept = VOICE_STREAM_TYPE;
+  }
   const response = await fetch(`${api}${route}/turn`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', [VOICE_TURN_ID_HEADER]: turnId },
-    body: JSON.stringify(turn), signal,
+    method: 'POST', headers, body: JSON.stringify(turn), signal,
   });
+  const contentType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if (response.ok && contentType === VOICE_STREAM_TYPE) {
+    return { voiceStream: response.body };
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? 'network');
   return data;
@@ -250,6 +260,12 @@ function readyAudio() {
 }
 
 async function say(response, signal) {
+  if (response.parts) {
+    const [lead, supplement] = response.parts;
+    if (!lead || !await say(lead, signal)) return false;
+    if (supplement && !signal.aborted) await say(supplement, signal);
+    return true;
+  }
   const context = audioContext;
   if (context && hasAudio(response)) {
     let buffer;
@@ -310,6 +326,42 @@ async function readReply(response, controller) {
     return false;
   }
   return spoken;
+}
+
+async function readStreamReply(stream, controller) {
+  const { signal } = controller;
+  const parts = [];
+  let playback = Promise.resolve(false);
+  let completion;
+  try {
+    for await (const event of readVoiceEvents(stream)) {
+      if (signal.aborted || !inRoom) break;
+      if (event.type === 'error') throw new Error(event.error ?? 'network');
+      if (event.type === 'done') {
+        completion = event;
+        break;
+      }
+      const part = { reply: event.reply, audio: event.audio };
+      const first = parts.length === 0;
+      parts.push(part);
+      playback = playback.then(async (played) => {
+        if (!inRoom || signal.aborted || (!first && !played)) return played;
+        reply.textContent = part.reply;
+        showPhase('speaking', '聖誕老公公正在說話');
+        return (await say(part, signal)) || played;
+      });
+    }
+  } catch (error) {
+    if (!parts.length || signal.aborted) throw error;
+  }
+  const spoken = await playback;
+  if (signal.aborted || !inRoom) return {};
+  if (!parts.length || completion?.endSession) return { response: completion };
+
+  const response = { reply: parts.map((part) => part.reply).join(''), parts };
+  lastReply = response;
+  reply.textContent = response.reply;
+  return { response, spoken };
 }
 
 async function listenForSpeech(context, signal, openChat) {
@@ -393,12 +445,20 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
     }
     reply.textContent = '';
     showPhase('waiting', acknowledged);
-    const timeout = setTimeout(() => controller.abort('timeout'), openChat ? 72_000 : 48_000);
-    let response;
-    try { response = await postTurn(route, turn, controller.signal); }
-    finally { clearTimeout(timeout); }
-    if (controller.signal.aborted) return;
-    if (typeof response.reply !== 'string' || !response.reply) throw new Error('network');
+    const timeout = setTimeout(() => {
+      if (operation !== controller) return;
+      controller.abort('timeout');
+      stopSpeaker();
+    }, openChat ? 72_000 : 48_000);
+    let response, streamedPlayback;
+    try {
+      response = await postTurn(route, turn, controller.signal);
+      if (response.voiceStream) {
+        ({ response, spoken: streamedPlayback } = await readStreamReply(response.voiceStream, controller));
+      }
+    } finally { clearTimeout(timeout); }
+    if (controller.signal.aborted || !inRoom) return;
+    if (typeof response?.reply !== 'string' || !response.reply) throw new Error('network');
     if (openChat && response.retryVoice === true && !response.endSession) {
       retryQuestion = turn.question;
       showPhase('idle', response.reply);
@@ -412,7 +472,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
     } else {
       recentTopics = [...recentTopics, turn.topic].slice(-MAX_RECENT_TOPICS);
     }
-    const spoken = await readReply(response, controller);
+    const spoken = streamedPlayback ?? await readReply(response, controller);
     if (controller.signal.aborted || !inRoom) return;
     continueChat = spoken && !chosenTopic;
     if (!continueChat) showPhase('idle', spoken ? choosePrompt : playbackNotice(response), Boolean(chosenTopic));

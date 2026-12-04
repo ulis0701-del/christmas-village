@@ -1,7 +1,8 @@
 import { isTopic, MAX_RECENT_TOPICS } from '../docs/voice-topics.js';
 import { OPEN_CHAT_BYTE_LIMIT, readOpenTurn, VOICE_TURN_ID_HEADER, VOICE_TURN_ID_PATTERN } from '../docs/open-chat-turn.js';
+import { VOICE_STREAM_TYPE } from '../docs/voice-reply-stream.js';
 import { SantaBudget, budgetRequest, TURN_ALREADY_RECEIVED } from './budget.mjs';
-import { runConversation, runOpenConversation, TURN_RESERVATION } from './openai.mjs';
+import { runConversation, runOpenConversation, TURN_RESERVATION, wantsVoiceDetail } from './openai.mjs';
 
 export { SantaBudget };
 
@@ -45,6 +46,38 @@ function keyFor(env, openChat) {
 function validTopicTurn(body) {
   return body && Object.keys(body).length === 2 && isTopic(body.topic) &&
     Array.isArray(body.recent) && body.recent.length <= MAX_RECENT_TOPICS && body.recent.every(isTopic);
+}
+
+function streamVoiceReply(requestSignal, headers, ctx, respond) {
+  const connection = new AbortController();
+  const signal = AbortSignal.any([requestSignal, connection.signal]);
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      const send = (event) => {
+        signal.throwIfAborted();
+        controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'));
+      };
+      const work = respond(signal, (part) => send({ type: 'part', ...part })).then(({ result, error }) => {
+        if (signal.aborted) return;
+        send(error ? { type: 'error', error } : { type: 'done', ...result });
+      }).catch(() => {
+        if (!signal.aborted) send({ type: 'error', error: 'turn_unavailable' });
+      }).finally(() => {
+        if (!connection.signal.aborted) controller.close();
+      });
+      ctx?.waitUntil(work);
+    },
+    cancel(reason) { connection.abort(reason); },
+  });
+  return new Response(body, {
+    headers: {
+      ...headers,
+      'Content-Type': VOICE_STREAM_TYPE + '; charset=utf-8',
+      'Cache-Control': 'no-store, no-transform',
+      Vary: 'Origin, Accept',
+    },
+  });
 }
 
 export function createWorker({ fetchImpl = fetch } = {}) {
@@ -97,8 +130,44 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       }
 
       const id = clientId ?? crypto.randomUUID();
+      const wantsParts = openChat && request.headers.get('Accept') === VOICE_STREAM_TYPE && wantsVoiceDetail(turn.question);
       const timings = [];
       const onTiming = (name, since) => timings.push(`${name};dur=${Math.round(performance.now() - since)}`);
+
+      async function reserve(amount) {
+        const reserved = await budgetRequest(env, 'reserve', id, amount);
+        if (reserved.ok) return null;
+        if (reserved.status !== 409) return 'budget_unavailable';
+        if (clientId !== null && (await reserved.json()).error === TURN_ALREADY_RECEIVED) return TURN_ALREADY_RECEIVED;
+        return 'budget_limit';
+      }
+
+      async function answer(turnSignal, onPart, leadOnly = false) {
+        let cost = 0;
+        let result;
+        if (!turnSignal.aborted) {
+          const respond = openChat ? runOpenConversation : runConversation;
+          try {
+            const response = await respond({ apiKey, ...turn, fetchImpl, onTiming, signal: turnSignal, onPart, leadOnly,
+              onVoiceCost: (amount) => { cost = amount; },
+            });
+            ({ cost, ...result } = response);
+          } catch { /* Usage is tracked independently of whether the reply can be returned. */ }
+        }
+
+        // An uncertain provider failure keeps the full reservation. A free
+        // moderation failure or known Live usage can settle without a reply.
+        if (cost !== undefined) {
+          const settleAt = performance.now();
+          const settled = await budgetRequest(env, 'settle', id, cost);
+          onTiming('budget-settle', settleAt);
+          if (!settled.ok) return { error: 'budget_unavailable', status: 503 };
+        }
+        if (turnSignal.aborted) return { error: 'turn_cancelled', status: 499 };
+        if (!result) return { error: 'turn_unavailable', status: 503 };
+        return { result };
+      }
+
       async function handleTurn() {
         try {
           const { success } = await env.VOICE_RATE_LIMITER.limit({
@@ -107,38 +176,21 @@ export function createWorker({ fetchImpl = fetch } = {}) {
           if (signal.aborted) return cancelled();
           if (!success) return json({ error: 'rate_limit' }, 429);
           const reserveAt = performance.now();
-          const reserved = await budgetRequest(env, 'reserve', id, TURN_RESERVATION);
+          let staged = wantsParts;
+          let reserveError = await reserve(staged ? 2 * TURN_RESERVATION : TURN_RESERVATION);
+          if (staged && reserveError === 'budget_limit' && !signal.aborted) {
+            staged = false;
+            reserveError = await reserve(TURN_RESERVATION);
+          }
           onTiming('budget-reserve', reserveAt);
-          if (reserved.status === 409) {
-            if (clientId !== null && (await reserved.json()).error === TURN_ALREADY_RECEIVED) {
-              return json({ error: TURN_ALREADY_RECEIVED }, 409);
-            }
-            return json({ error: 'budget_limit' }, 429);
-          }
-          if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
-
-          let cost = 0;
-          let result;
-          if (!signal.aborted) {
-            const respond = openChat ? runOpenConversation : runConversation;
-            try {
-              const response = await respond({ apiKey, ...turn, fetchImpl, onTiming, signal,
-                onVoiceCost: (amount) => { cost = amount; },
-              });
-              ({ cost, ...result } = response);
-            } catch { /* Usage is tracked independently of whether the reply can be returned. */ }
+          if (reserveError) {
+            const status = reserveError === TURN_ALREADY_RECEIVED ? 409 : reserveError === 'budget_limit' ? 429 : 503;
+            return json({ error: reserveError }, status);
           }
 
-          // An uncertain provider failure keeps the full reservation. A free
-          // moderation failure or known Live usage can settle without a reply.
-          if (cost !== undefined) {
-            const settleAt = performance.now();
-            const settled = await budgetRequest(env, 'settle', id, cost);
-            onTiming('budget-settle', settleAt);
-            if (!settled.ok) return json({ error: 'budget_unavailable' }, 503);
-          }
-          if (signal.aborted) return cancelled();
-          if (!result) return json({ error: 'turn_unavailable' }, 503);
+          if (staged) return streamVoiceReply(signal, headers, ctx, answer);
+          const { result, error, status } = await answer(signal, undefined, wantsParts);
+          if (error) return json({ error }, status);
           headers['Server-Timing'] = timings.join(', ');
           headers['Access-Control-Expose-Headers'] = 'Server-Timing';
           return json(result);
