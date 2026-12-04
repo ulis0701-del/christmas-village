@@ -2,7 +2,7 @@ import { fromBase64, wavFromSpeech } from './wav.js?v=10';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
 } from './open-chat-turn.js?v=13';
-import { recordSpeech } from './voice-recorder.js?v=14';
+import { recordSpeech } from './voice-recorder.js?v=17';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=14';
 import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
@@ -64,6 +64,7 @@ let readiness = null;
 let voiceRoute = null;
 let cloudTranscription = false;
 let streamVoiceTurn = false;
+let compressVoiceTurn = false;
 let budgetDepleted = false;
 let inRoom = false;
 let chatActive = false;
@@ -163,6 +164,7 @@ function getReady() {
     .then(async (open) => {
       cloudTranscription = open?.available === true && open.transcription === true;
       streamVoiceTurn = cloudTranscription && open.voiceTurn === true && supportsVoiceStream();
+      compressVoiceTurn = open?.voiceGzip === true && typeof CompressionStream === 'function';
       if (open?.available === true) return OPEN_ROUTE;
       return (await getStatus(TOPIC_ROUTE))?.available === true ? TOPIC_ROUTE : null;
     })
@@ -254,7 +256,14 @@ async function postVoiceTurn(samples, signal) {
   const release = () => signal.removeEventListener('abort', cancel);
   try {
     const body = new FormData();
-    body.set('file', new Blob([wavFromSpeech(samples)], { type: 'audio/wav' }), 'question.wav');
+    const wav = new Blob([wavFromSpeech(samples)], { type: 'audio/wav' });
+    body.set('file', wav, 'question.wav');
+    if (compressVoiceTurn) {
+      try {
+        const gzip = await new Response(wav.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        if (gzip.size < wav.size) body.set('file', new Blob([gzip], { type: 'application/gzip' }), 'question.wav.gz');
+      } catch { /* The same turn can send its regular WAV on this browser. */ }
+    }
     body.set('history', JSON.stringify(recentQuestions));
     const response = await fetch(`${api}${OPEN_ROUTE}/voice-turn`, {
       method: 'POST', signal: controller.signal, body,
@@ -472,10 +481,14 @@ async function readStreamReply(events, controller) {
 
 async function recognizeOpenSpeech(recorded, listener, useCloud, signal) {
   if (!useCloud) return listener.finish();
-  const local = listener?.finish().catch(() => null);
+  let localText;
+  const local = listener?.finish().then((text) => { localText = text; return text; }, () => null);
   try {
-    if (streamVoiceTurn) return await postVoiceTurn(recorded, signal);
-    return { text: await postTranscription(recorded, signal), cloudTranscript: true };
+    const cloud = streamVoiceTurn ? await postVoiceTurn(recorded, signal) :
+      { text: await postTranscription(recorded, signal), cloudTranscript: true };
+    // A completed local result can recover an empty GPT turn without another wait.
+    if (!cloud.text && !signal.aborted && hasUsableVoiceText(localText)) return localText;
+    return cloud;
   } catch (error) {
     if (signal.aborted) return null;
     if (Object.hasOwn(errors, error.message)) throw error;
@@ -521,7 +534,7 @@ async function listenForSpeech(context, signal, openChat) {
           if (listener) listener.append(samples);
           else if (loading && loading === speechListener) earlierSamples.push(samples);
         },
-        speechEnding: () => listener?.ending() ?? 'continuation',
+        speechEnding: () => listener?.ending() ?? 'ordinary',
         keepSamples: useCloud,
       } : undefined;
       showPhase('opening', '正在開啟麥克風…');

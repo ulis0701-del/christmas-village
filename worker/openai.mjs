@@ -55,7 +55,7 @@ const reindeerTracks = /[麋馴驯]鹿[^。！？.!?]{0,12}[腳脚]印/u;
 const trackShape = /[樣样]子|形[狀状]|像[什甚][麼么麽]|怎[麼么麽]形容/u;
 // https://www.nps.gov/features/bela/arcticAnimalDiscovery/Simple/index.html
 const TRACK_SHAPE = '只形容腳印的樣子。可用「像兩片並排的小葉子」作比喻。這輪先不講原因。';
-const TRACK_WHY = '說明雪上為什麼會有兩瓣印子。牠的腳尖分成兩瓣，中間有一道小縫，踩下去會印出兩瓣。用一句短話講這個原因。如果已經提過兩瓣，就說中間的小縫。';
+const TRACK_WHY = '用一句短話解釋這個腳印。只說一個原因：牠的腳尖分成兩瓣。如果前一句已說過腳尖分兩瓣，這句只說中間有一道小縫。';
 const unnamedAnimalQuestion = /^(?:[牠它](?:[們们])?|[這这那][隻只](?:[動动]物)?)(?:平常|通常)?(?:[會会]|都)?吃[什甚][麼么麽][呢呀啊嗎吗]?$/u;
 const antlerReference = /鹿角|(?:麋鹿|馴鹿|驯鹿)[^。！？.!?]{0,12}(?:的角|[換换掉]角)/u;
 const antlerShedding = /[脫脱]落|[換换]角|掉(?:下(?:[來来])?|落|了|角)?|[鬆松][開开]/u;

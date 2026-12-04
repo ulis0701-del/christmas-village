@@ -70,14 +70,17 @@ async function readVoiceTurn(request) {
   const parsed = await new Response(bytes, { headers: { 'Content-Type': request.headers.get('Content-Type') } }).formData();
   const file = parsed.get('file');
   const history = parsed.get('history');
-  if ([...parsed.keys()].length !== 2 || !(file instanceof Blob) || file.type !== 'audio/wav' ||
+  if ([...parsed.keys()].length !== 2 || !(file instanceof Blob) || !['audio/wav', 'application/gzip'].includes(file.type) ||
       file.size > MAX_RECORDING_BYTES || typeof history !== 'string' ||
       encoder.encode(history).length > OPEN_CHAT_BYTE_LIMIT) {
     throw new Error('Invalid voice question form');
   }
   const previous = readOpenHistory(JSON.parse(history));
   if (previous.error) return previous;
-  return { history: previous.history, wav: new Uint8Array(await file.arrayBuffer()) };
+  const wav = file.type === 'application/gzip' ? await readBytes(new Response(
+    file.stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'audio/wav' } },
+  ), 'audio/wav', MAX_RECORDING_BYTES) : new Uint8Array(await file.arrayBuffer());
+  return { history: previous.history, wav };
 }
 
 function keyFor(env, openChat) {
@@ -157,7 +160,8 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const voiceTurn = openChat && path === `${route}/voice-turn`;
       const sendsRecording = transcribe || voiceTurn;
       if (request.method === 'GET' && path === `${route}/status`) {
-        return json({ available: Boolean(apiKey), ...(transcriptionEnabled ? { transcription: true, voiceTurn: true } : {}) });
+        return json({ available: Boolean(apiKey), ...(transcriptionEnabled ?
+          { transcription: true, voiceTurn: true, voiceGzip: true } : {}) });
       }
       if (request.method !== 'POST' || (!sendsRecording && path !== `${route}/turn`)) return json({ error: 'not_found' }, 404);
       if (!apiKey) return json({ error: 'voice_unavailable' }, 503);

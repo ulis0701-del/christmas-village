@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { OPEN_CHAT_CAPTURE_SECONDS, VOICE_TURN_ID_HEADER } from '../docs/open-chat-turn.js';
 import { readVoiceEvents, VOICE_STREAM_TYPE } from '../docs/voice-reply-stream.js';
 import { RECORD_RATE, toBase64, wavFromPcm } from '../docs/wav.js';
@@ -74,7 +75,7 @@ test('the enabled status advertises transcription and keeps the existing status 
   assert.deepEqual(inactive.calls, []);
   const app = fixture();
   assert.deepEqual(await (await app.request('status', { method: 'GET' })).json(),
-    { available: true, transcription: true, voiceTurn: true });
+    { available: true, transcription: true, voiceTurn: true, voiceGzip: true });
 });
 
 test('uploads only one WAV to GPT-Transcribe with Taiwanese Mandarin context after reserving the shared budget', async () => {
@@ -176,6 +177,30 @@ function spokenRequest(history = []) {
   body.set('history', JSON.stringify(history));
   return { body };
 }
+
+test('a smaller lossless upload reaches GPT as the same WAV and an oversized expansion is refused', async () => {
+  const app = fixture({ provider: ({ options }) => {
+    const wav = options.body.get('file');
+    assert.equal(wav.type, 'audio/wav');
+    return wav.arrayBuffer().then((bytes) => {
+      assert.deepEqual(new Uint8Array(bytes), AUDIO);
+      return Response.json({ text: '' });
+    });
+  } });
+  const upload = (bytes) => {
+    const { body } = spokenRequest();
+    body.set('file', new Blob([gzipSync(bytes)], { type: 'application/gzip' }), 'question.wav.gz');
+    return { body };
+  };
+  const tooLong = new Uint8Array(44 + 2 * (OPEN_CHAT_CAPTURE_SECONDS * RECORD_RATE + 1));
+  assert.equal((await app.request('voice-turn', upload(tooLong))).status, 400);
+  assert.deepEqual(app.charges, []);
+  const response = await app.request('voice-turn', upload(AUDIO));
+  assert.equal(response.status, 200);
+  const frames = readVoiceEvents(response.body, { expectTranscript: true });
+  assert.deepEqual((await frames.next()).value, { type: 'transcript', text: '' });
+  await frames.return();
+});
 
 function liveAnswer(onStart) {
   const socket = new EventTarget();

@@ -96,9 +96,16 @@ test('clear short follow-up questions can use the quick end of speech', () => {
   for (const question of ['為什麼呢', '为什么呢', '那幾隻呢', '几只呀']) {
     const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(question));
     assert.equal(feed(window, .8, .018).heard, true);
-    assert.equal(feed(window, .6, 0).done, false, question);
+    assert.equal(feed(window, .48, 0).done, false, question);
     assert.equal(feed(window, .08, 0).done, true, question);
   }
+});
+
+test('an empty partial transcript uses a normal pause while GPT transcription starts', () => {
+  const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(''));
+  assert.equal(feed(window, .8, .018).heard, true);
+  assert.equal(feed(window, .76, 0).done, false);
+  assert.equal(feed(window, .28, 0).done, true);
 });
 
 test('an interrogative stem can still continue into a longer question', () => {
@@ -139,9 +146,16 @@ test('unfinished introductions and isolated hesitation sounds are eligible for a
 test('a short tap and a steady background at microphone startup do not count as speech', () => {
   const window = createSpeechWindow(RECORD_RATE, 18);
   assert.equal(feed(window, .48, .006).heard, false);
-  assert.equal(feed(window, .04, .024).heard, false);
+  assert.equal(feed(window, .08, .024).heard, false);
   assert.equal(feed(window, .2, .006).heard, false);
   assert.equal(feed(window, .32, .018).heard, true);
+});
+
+test('a complete question after a longer utterance reaches the cloud sooner', () => {
+  const window = createSpeechWindow(RECORD_RATE, 18, () => 'question');
+  assert.equal(feed(window, 3.6, .04).heard, true);
+  assert.equal(feed(window, .72, 0).done, false);
+  assert.equal(feed(window, .08, 0).done, true);
 });
 
 test('a mic that starts with zero blocks can still learn steady room noise', () => {
@@ -150,6 +164,16 @@ test('a mic that starts with zero blocks can still learn steady room noise', () 
   for (let i = 0; i < 142; i++) {
     const level = [.0046, .0058, .0061, .0051, .0067][i % 5];
     assert.deepEqual(window.push(wave(level)), { heard: false, done: false });
+  }
+  assert.equal(feed(window, .32, .018).heard, true);
+});
+
+test('room noise arriving after the startup deadline never starts a turn', () => {
+  const window = createSpeechWindow(RECORD_RATE, 18);
+  feed(window, .60, 0);
+  const roomNoise = [.0036, .0039, .0035, .0038, .0040, .0037];
+  for (let i = 0; i < 120; i++) {
+    assert.equal(window.push(wave(roomNoise[i % roomNoise.length])).heard, false);
   }
   assert.equal(feed(window, .32, .018).heard, true);
 });

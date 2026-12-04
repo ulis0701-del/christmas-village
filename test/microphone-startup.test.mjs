@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { recordSpeech } from '../docs/voice-recorder.js';
+import { RECORD_RATE } from '../docs/wav.js';
 
 function setup(t) {
   const permission = Promise.withResolvers();
@@ -27,6 +28,74 @@ function setup(t) {
   };
   return { context, permission, worklet, stream, track, requested: () => requested, stops: () => stops };
 }
+
+function connectInput(t, device) {
+  let port;
+  const makeNode = () => ({ connect: (next) => next, disconnect() {} });
+  Object.assign(device.context, {
+    sampleRate: RECORD_RATE,
+    createMediaStreamSource: makeNode,
+    createGain: () => ({ ...makeNode(), gain: {} }),
+  });
+  const original = globalThis.AudioWorkletNode;
+  globalThis.AudioWorkletNode = class {
+    constructor() {
+      this.port = port = { close() {} };
+      Object.assign(this, makeNode());
+    }
+  };
+  t.after(() => { globalThis.AudioWorkletNode = original; });
+  device.worklet.resolve();
+  device.permission.resolve(device.stream);
+  return (blocks, level) => {
+    for (let index = 0; index < blocks && port.onmessage; index++) {
+      const data = Float32Array.from({ length: RECORD_RATE * .04 }, (_, i) => i % 2 ? level : -level);
+      port.onmessage({ data });
+    }
+  };
+}
+
+test('a cold microphone waits through empty startup frames and keeps the soft first syllables', async (t) => {
+  const device = setup(t);
+  const push = connectInput(t, device);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  let ready = false;
+  const opening = recordSpeech(device.context, controller.signal, 4, { keepSamples: true })
+    .then((capture) => { ready = true; return capture; });
+  await setImmediate();
+  assert.equal(ready, false);
+  push(5, 0);
+  await setImmediate();
+  assert.equal(ready, false);
+  push(4, .0012);
+  const capture = await opening;
+
+  push(9, .0018);
+  push(12, .018);
+  push(3, .0016);
+  push(28, .0012);
+
+  const samples = await capture.result;
+  const softLead = samples.filter((sample) => Math.abs(sample) > .0017 && Math.abs(sample) < .0019);
+  assert.equal(softLead.length, 9 * RECORD_RATE * .04);
+  // The cloud recording retains a tail for quiet syllables without sending the full pause.
+  assert.ok(samples.length < 1.54 * RECORD_RATE);
+  assert.ok(samples.some((sample) => Math.abs(sample) > .0015 && Math.abs(sample) < .0017));
+  assert.equal(device.stops(), 1);
+});
+
+test('cancelling while waiting for microphone frames closes the granted stream', async (t) => {
+  const device = setup(t);
+  connectInput(t, device);
+  const controller = new AbortController();
+  const opening = recordSpeech(device.context, controller.signal);
+  const cancelled = assert.rejects(opening, { name: 'AbortError' });
+  await setImmediate();
+  controller.abort();
+  await cancelled;
+  assert.equal(device.stops(), 1);
+});
 
 test('cancelling while the recorder module loads never leaves the microphone open', async (t) => {
   const device = setup(t);

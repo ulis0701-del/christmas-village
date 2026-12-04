@@ -1,9 +1,11 @@
-import { MAX_RECORD_SECONDS, RECORD_RATE, trimInitialSilence } from './wav.js?v=8';
+import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js?v=8';
 
 const worklets = new WeakMap();
+const MICROPHONE_READY_TIMEOUT_MS = 1_500;
 const INITIAL_WAIT_SECONDS = 7;
-const END_PAUSE_SECONDS = { short: .64, question: .96, ordinary: 1.08, continuation: 2.3 };
-const LEAD_IN_SECONDS = .64;
+const END_PAUSE_SECONDS = { short: .52, question: .92, ordinary: .98, continuation: 2.3 };
+const LEAD_IN_SECONDS = .88;
+const CLOUD_TAIL_SECONDS = .3;
 const STREAM_BATCH_SECONDS = .12;
 
 export function createSpeechResampler(inputRate) {
@@ -59,7 +61,8 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
   let background;
 
   return {
-    quietSpeechLevel: () => Math.max(.0022, noiseFloor * 1.3),
+    get ready() { return calibrated || frames >= calibrationDeadline; },
+    get trailingSeconds() { return (frames - lastVoice) / rate; },
     push(block) {
       let sum = 0;
       let squares = 0;
@@ -76,9 +79,9 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
           startupLow = Math.min(startupLow, level);
           startupHigh = Math.max(startupHigh, level);
         }
-        calibrated = startupFrames >= calibrationFrames || frames >= calibrationDeadline;
-        if (calibrated && startupFrames >= calibrationFrames && startupLow >= startupHigh * .64 &&
-            startupLow <= .012) {
+        // The UI may already show listening, but wait for actual samples to learn the room.
+        calibrated = startupFrames >= calibrationFrames;
+        if (calibrated && startupLow >= startupHigh * .64 && startupLow <= .012) {
           noiseFloor = Math.max(noiseFloor, startupLow);
           voiceRun = 0;
         }
@@ -107,7 +110,7 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
       const threshold = firstVoice < 0 ? Math.max(.0034, noiseFloor * 1.9) : Math.max(.0026, noiseFloor * 1.7);
       if (level >= threshold) {
         voiceRun += block.length;
-        if (firstVoice < 0 && calibrated && voiceRun >= .075 * rate) firstVoice = frames - voiceRun;
+        if (firstVoice < 0 && calibrated && voiceRun >= .12 * rate) firstVoice = frames - voiceRun;
         if (firstVoice >= 0) {
           lastVoice = frames;
           voicePeak = Math.max(voicePeak, level);
@@ -121,7 +124,9 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
       const quietFrames = frames - lastVoice;
       let pause = END_PAUSE_SECONDS.ordinary;
       if (heard && quietFrames >= END_PAUSE_SECONDS.short * rate) {
-        pause = END_PAUSE_SECONDS[speechEnding()] ?? pause;
+        const ending = speechEnding();
+        pause = END_PAUSE_SECONDS[ending] ?? pause;
+        if (ending === 'question' && lastVoice - firstVoice >= 3.2 * rate) pause = .78;
       }
       const done = heard ? quietFrames >= pause * rate || (frames - firstVoice) >= maxSeconds * rate
         : frames >= INITIAL_WAIT_SECONDS * rate;
@@ -190,16 +195,17 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   let buffered = 0;
   let emitted = 0;
   let heardSpeech = false;
+  let waitingForInput = true;
   let ended = false;
+  let resolveInput;
   let resolveRecording;
+  const inputReady = new Promise((resolve) => { resolveInput = resolve; });
   const result = new Promise((resolve) => { resolveRecording = resolve; });
-  let timer = setTimeout(() => stop(), INITIAL_WAIT_SECONDS * 1000 + 300);
+  let timer = setTimeout(() => stop(true), MICROPHONE_READY_TIMEOUT_MS);
   const abort = () => stop(true);
 
   function flush() {
-    let pcm = resample(blocks);
-    if (!emitted) pcm = trimInitialSilence(pcm, { minRms: speech.quietSpeechLevel(), leadInSeconds: .2 });
-    pcm = pcm.subarray(0, RECORD_RATE * maxSeconds - emitted);
+    const pcm = resample(blocks).subarray(0, RECORD_RATE * maxSeconds - emitted);
     buffered = 0;
     blocks.length = 0;
     retained?.set(pcm, emitted);
@@ -210,6 +216,7 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   function stop(discard = false) {
     if (ended) return;
     ended = true;
+    resolveInput(false);
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);
     for (const track of audioTracks) track.removeEventListener('ended', abort);
@@ -221,7 +228,8 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     mute.disconnect();
     if (!discard && heardSpeech) {
       if (resample) flush();
-      resolveRecording(retained ? retained.subarray(0, emitted) :
+      const extraTail = Math.round(RECORD_RATE * Math.max(0, speech.trailingSeconds - CLOUD_TAIL_SECONDS));
+      resolveRecording(retained ? retained.subarray(0, Math.max(0, emitted - extraTail)) :
         onSamples ? true : resampleSpeech(blocks, inputRate, maxSeconds));
     } else {
       resolveRecording(null);
@@ -233,6 +241,12 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   for (const track of audioTracks) track.addEventListener('ended', abort, { once: true });
   recorder.port.onmessage = ({ data: block }) => {
     const { heard, done } = speech.push(block);
+    if (waitingForInput && speech.ready) {
+      waitingForInput = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => stop(), INITIAL_WAIT_SECONDS * 1000 + 300);
+      resolveInput(true);
+    }
     if (heard && !heardSpeech) {
       heardSpeech = true;
       clearTimeout(timer);
@@ -248,5 +262,9 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     if (done || emitted >= RECORD_RATE * maxSeconds) stop();
   };
   if (signal.aborted) abort();
+  // Report listening only after the audio graph has processed its startup frames.
+  const ready = await inputReady;
+  signal.throwIfAborted();
+  if (!ready) throw new Error('microphone_lost');
   return { result };
 }
