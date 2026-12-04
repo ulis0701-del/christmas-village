@@ -242,7 +242,7 @@ test('an empty Live transcript falls back to approved topic text without playing
   const response = await app.request(TOPIC_PATH, { body });
   assert.equal(response.status, 200);
   const { reply, audio } = await response.json();
-  assert.match(reply, /童話.*會飛.*不會飛/);
+  assert.match(reply, /^魔法.*飛起來.*真正的麋鹿不會飛/);
   assert.equal(audio, null);
   assert.deepEqual(app.fixture.calls, [LIVE_PATH]);
 });

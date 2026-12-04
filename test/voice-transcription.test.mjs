@@ -335,6 +335,7 @@ test('the faster spoken turn waits for provider completion and moderation before
   assert.equal(update.session.audio.output.voice, 'cedar');
   assert.equal(create.response.reasoning.effort, 'minimal');
   assert.match(create.response.instructions, /四歲.*小朋友/u);
+  assert.match(create.response.instructions, /開口就說答案，第一句避開「故事裡」/u);
   assert.match(create.response.instructions, /腳尖分成兩瓣.*小縫/u);
   assert.deepEqual(create.response.input.map((item) => item.content[0].text),
     ['麋鹿腳印長什麼樣子？', previous[0].reply, question]);
