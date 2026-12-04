@@ -44,13 +44,19 @@ export function resampleSpeech(blocks, inputRate, maxSeconds = MAX_RECORD_SECOND
 
 export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordinary') {
   const calibrationFrames = .16 * rate;
+  const calibrationDeadline = .56 * rate;
+  const backgroundFrames = .32 * rate;
   let frames = 0;
   let firstVoice = -1;
   let lastVoice = 0;
   let voiceRun = 0;
   let noiseFloor = .0015;
+  let startupFrames = 0;
   let startupLow = Infinity;
   let startupHigh = 0;
+  let calibrated = false;
+  let voicePeak = 0;
+  let background;
 
   return {
     quietSpeechLevel: () => Math.max(.0022, noiseFloor * 1.3),
@@ -62,21 +68,50 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
         squares += sample * sample;
       }
       const level = Math.sqrt(Math.max(0, squares / block.length - (sum / block.length) ** 2));
-      if (frames < calibrationFrames) {
-        startupLow = Math.min(startupLow, level);
-        startupHigh = Math.max(startupHigh, level);
-        if (frames + block.length >= calibrationFrames && startupLow >= startupHigh * .72 && startupLow <= .012) {
-          noiseFloor = startupLow;
+      frames += block.length;
+      if (!calibrated) {
+        // A newly opened device may emit zeros before its first real samples.
+        if (level >= .0002) {
+          startupFrames += block.length;
+          startupLow = Math.min(startupLow, level);
+          startupHigh = Math.max(startupHigh, level);
+        }
+        calibrated = startupFrames >= calibrationFrames || frames >= calibrationDeadline;
+        if (calibrated && startupFrames >= calibrationFrames && startupLow >= startupHigh * .64 &&
+            startupLow <= .012) {
+          noiseFloor = Math.max(noiseFloor, startupLow);
           voiceRun = 0;
         }
       }
-      frames += block.length;
 
-      const threshold = firstVoice < 0 ? Math.max(.0034, noiseFloor * 1.9) : Math.max(.0026, noiseFloor * 1.45);
+      if (firstVoice >= 0 && level >= .003 && level <= Math.min(.012, voicePeak * .28)) {
+        // Learn a sustained, low band below the speaker's peaks even when it
+        // sits above the initial gate. A single weak syllable cannot set it.
+        background ??= { from: frames - block.length, low: level, high: level, energy: 0 };
+        background.low = Math.min(background.low, level);
+        background.high = Math.max(background.high, level);
+        background.energy += level * block.length;
+        const span = frames - background.from;
+        if (span >= backgroundFrames) {
+          const average = background.energy / span;
+          if (average > noiseFloor && background.high <= background.low * 2.4) {
+            noiseFloor = average;
+            if (background.high < noiseFloor * 1.7) lastVoice = Math.min(lastVoice, background.from);
+          }
+          background = undefined;
+        }
+      } else {
+        background = undefined;
+      }
+
+      const threshold = firstVoice < 0 ? Math.max(.0034, noiseFloor * 1.9) : Math.max(.0026, noiseFloor * 1.7);
       if (level >= threshold) {
         voiceRun += block.length;
-        if (firstVoice < 0 && frames >= calibrationFrames && voiceRun >= .075 * rate) firstVoice = frames - voiceRun;
-        if (firstVoice >= 0) lastVoice = frames;
+        if (firstVoice < 0 && calibrated && voiceRun >= .075 * rate) firstVoice = frames - voiceRun;
+        if (firstVoice >= 0) {
+          lastVoice = frames;
+          voicePeak = Math.max(voicePeak, level);
+        }
       } else {
         voiceRun = 0;
         noiseFloor = .94 * noiseFloor + .06 * level;

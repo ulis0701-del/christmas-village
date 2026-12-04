@@ -144,6 +144,31 @@ test('a short tap and a steady background at microphone startup do not count as 
   assert.equal(feed(window, .32, .018).heard, true);
 });
 
+test('a mic that starts with zero blocks can still learn steady room noise', () => {
+  const window = createSpeechWindow(RECORD_RATE, 18);
+  feed(window, .20, 0);
+  for (let i = 0; i < 142; i++) {
+    const level = [.0046, .0058, .0061, .0051, .0067][i % 5];
+    assert.deepEqual(window.push(wave(level)), { heard: false, done: false });
+  }
+  assert.equal(feed(window, .32, .018).heard, true);
+});
+
+test('a steady background after real speech cannot hold the mic open until the duration limit', () => {
+  const window = createSpeechWindow(RECORD_RATE, 18);
+  feed(window, .20, 0);
+  assert.equal(feed(window, .64, .048).heard, true);
+  const hum = [.0046, .0054, .0063, .0057, .0079, .0059, .0049, .0103, .0055];
+  let elapsed = 0;
+  let done = false;
+  while (elapsed < 1.68 && !done) {
+    done = window.push(wave(hum[Math.round(elapsed / frameSeconds) % hum.length])).done;
+    elapsed += frameSeconds;
+  }
+  assert.equal(done, true);
+  assert.ok(elapsed >= 1);
+});
+
 test('chunked recognition input matches the same complete waveform at common microphone rates', () => {
   for (const inputRate of [8_000, 44_100, 48_000]) {
     const source = Float32Array.from({ length: inputRate }, (_, i) => Math.sin(i * .045));
