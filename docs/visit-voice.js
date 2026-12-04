@@ -1,9 +1,9 @@
-import { fromBase64 } from './wav.js?v=7';
+import { fromBase64, wavFromSpeech } from './wav.js?v=9';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
-} from './open-chat-turn.js?v=11';
-import { recordSpeech } from './voice-recorder.js?v=12';
-import { createQuestionListener, createTopicListener, hasUsableVoiceText } from './voice-topic-listener.js?v=12';
+} from './open-chat-turn.js?v=12';
+import { recordSpeech } from './voice-recorder.js?v=13';
+import { createQuestionListener, createTopicListener, hasUsableVoiceText } from './voice-topic-listener.js?v=13';
 import { resolveReindeerHomophone } from './voice-context.js?v=3';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=1';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
@@ -19,6 +19,7 @@ const talkLabel = document.getElementById('santa-talk-label');
 const voicePanel = document.getElementById('santa-voice-panel');
 const voiceNote = document.getElementById('santa-voice-note');
 const openVoiceNote = document.getElementById('santa-open-voice-note');
+const localVoiceNotice = openVoiceNote.textContent;
 const status = document.getElementById('santa-voice-status');
 const reply = document.getElementById('santa-reply');
 const endChat = document.getElementById('santa-stop-chat');
@@ -40,6 +41,7 @@ const errors = {
   bad_question: '這一句我還沒聽懂。可以用短短一句再說一次。',
   private_question: '可以直接問想知道的事。名字、電話和地址都用不到喔。',
   budget_limit: '這個試玩版的語音對話已達使用上限，還可以再聽祝福。',
+  budget_unavailable: '語音預算暫時無法確認，稍後可以再試。',
   rate_limit: '老公公現在有點忙，請稍等一下再說。',
   voice_unavailable: '語音聊天暫時沒接上。等一下可以再點一次。',
   microphone_lost: '麥克風已中斷。接好後可以再點一次。',
@@ -54,9 +56,12 @@ const replayPrompt = '聲音暫時沒播出。可以從更多選項重聽。';
 const silentReply = '這句暫時沒有聲音。你可以點一下繼續聊。';
 const sessionEnded = '這次聊天先到這裡。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
-const talkLabels = { idle: '跟老公公說話', recording: '我在聽', speaking: '老公公在說話', waiting: '想一想…' };
+const talkLabels = {
+  idle: '跟老公公說話', recording: '我在聽', recognizing: '正在辨識…', speaking: '老公公在說話', waiting: '想一想…',
+};
 let readiness = null;
 let voiceRoute = null;
+let cloudTranscription = false;
 let budgetDepleted = false;
 let inRoom = false;
 let chatActive = false;
@@ -149,17 +154,25 @@ function getReady() {
   if (readiness) return readiness;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 9_000);
-  const available = (route) => fetch(`${api}${route}/status`, { cache: 'no-store', signal: controller.signal })
-    .then(async (response) => response.ok && (await response.json()).available === true)
-    .catch(() => false);
-  readiness = available(OPEN_ROUTE)
-    .then(async (open) => open ? OPEN_ROUTE : ((await available(TOPIC_ROUTE)) ? TOPIC_ROUTE : null))
+  const getStatus = (route) => fetch(`${api}${route}/status`, { cache: 'no-store', signal: controller.signal })
+    .then((response) => response.ok ? response.json() : null)
+    .catch(() => null);
+  readiness = getStatus(OPEN_ROUTE)
+    .then(async (open) => {
+      cloudTranscription = open?.available === true && open.transcription === true;
+      if (open?.available === true) return OPEN_ROUTE;
+      return (await getStatus(TOPIC_ROUTE))?.available === true ? TOPIC_ROUTE : null;
+    })
     .finally(() => clearTimeout(timeout))
     .then((route) => {
       if (!route) readiness = null;
       voiceRoute = route;
-      voiceNote.textContent = route === OPEN_ROUTE ? 'AI 語音 · 18+' : 'AI 語音';
+      voiceNote.textContent = cloudTranscription ? '18+ · 錄音傳給 OpenAI 轉錄' :
+        route === OPEN_ROUTE ? 'AI 語音 · 18+' : 'AI 語音';
       openVoiceNote.hidden = route !== OPEN_ROUTE;
+      openVoiceNote.textContent = cloudTranscription ?
+        '自由聊天供滿 18 歲使用。當句錄音會傳給 OpenAI 轉成文字。問題文字和最近三輪對話也會傳給 OpenAI。雲端辨識暫時無法使用時，會試用裝置辨識。' :
+        localVoiceNotice;
       return route;
     });
   return readiness;
@@ -179,10 +192,35 @@ function warmQuestionListener(route) {
   } catch { /* The talk button retries preparation if the browser cannot prewarm it. */ }
 }
 
-async function postTurn(route, turn, signal) {
-  const turnId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+function voiceRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, '0')).join('');
-  const headers = { 'Content-Type': 'application/json', [VOICE_TURN_ID_HEADER]: turnId };
+}
+
+async function postTranscription(samples, signal) {
+  if (signal.aborted) return '';
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(cancel, 13_000);
+  try {
+    const response = await fetch(`${api}${OPEN_ROUTE}/transcribe`, {
+      method: 'POST', signal: controller.signal,
+      headers: { 'Content-Type': 'audio/wav', [VOICE_TURN_ID_HEADER]: voiceRequestId() },
+      body: wavFromSpeech(samples),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error ?? 'transcription_unavailable');
+    if (typeof data.text !== 'string') throw new Error('transcription_unavailable');
+    return data.text;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+async function postTurn(route, turn, signal) {
+  const headers = { 'Content-Type': 'application/json', [VOICE_TURN_ID_HEADER]: voiceRequestId() };
   if (route === OPEN_ROUTE && typeof ReadableStream === 'function' && 'body' in Response.prototype) {
     headers.Accept = VOICE_STREAM_TYPE;
   }
@@ -379,24 +417,48 @@ async function readStreamReply(stream, controller) {
   return { response, spoken };
 }
 
+async function recognizeOpenSpeech(recorded, listener, useCloud, signal) {
+  if (!useCloud) return listener.finish();
+  const local = listener?.finish().catch(() => null);
+  try {
+    return { text: await postTranscription(recorded, signal), cloudTranscript: true };
+  } catch (error) {
+    if (signal.aborted) return null;
+    if (Object.hasOwn(errors, error.message)) throw error;
+    const fallback = listener ? await local :
+      speechListener?.prepared ? await speechListener.listen(recorded) : null;
+    if (hasUsableVoiceText(fallback)) return fallback;
+    throw error;
+  }
+}
+
 async function listenForSpeech(context, signal, openChat) {
   if (!context) {
     showPhase('opening', '正在開啟麥克風…');
     throw new Error('microphone');
   }
   showPhase('loading', '正在準備語音…');
-  const listener = speechListener ??= openChat ? createQuestionListener() : createTopicListener();
-  await listener.ready;
+  const useCloud = openChat && cloudTranscription;
+  let listener;
+  if (useCloud) {
+    warmQuestionListener(OPEN_ROUTE);
+    // A slow model download does not block the microphone or cloud recognition.
+    listener = speechListener?.prepared ? speechListener : null;
+  } else {
+    listener = speechListener ??= openChat ? createQuestionListener() : createTopicListener();
+    await listener.ready;
+  }
   if (signal.aborted) return null;
 
   const streaming = openChat ? {
-    onSamples: listener.append,
-    speechEnding: listener.ending,
+    onSamples: listener?.append,
+    speechEnding: listener?.ending ?? (() => 'continuation'),
+    keepSamples: useCloud,
   } : undefined;
   const maxSeconds = openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
-      listener.reset?.();
+      listener?.reset?.();
       showPhase('opening', '正在開啟麥克風…');
       const capture = await recordSpeech(context, signal, maxSeconds, streaming);
       if (signal.aborted) return null;
@@ -405,12 +467,12 @@ async function listenForSpeech(context, signal, openChat) {
       if (signal.aborted || !recorded) return null;
       showPhase('recognizing', '正在辨識…');
       if (!openChat) return await listener.listen(recorded, recentTopics);
-      const text = await listener.finish();
-      if (signal.aborted || hasUsableVoiceText(text)) return text;
+      const result = await recognizeOpenSpeech(recorded, listener, useCloud, signal);
+      if (signal.aborted || hasUsableVoiceText(result?.cloudTranscript ? result.text : result)) return result;
     }
     return null;
   } finally {
-    listener.reset?.();
+    listener?.reset?.();
   }
 }
 
@@ -441,13 +503,14 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
 
     let turn, acknowledged;
     if (openChat) {
-      const question = readOpenQuestion(heard);
+      const cloudTranscript = heard?.cloudTranscript === true;
+      const question = readOpenQuestion(cloudTranscript ? heard.text : heard);
       if (question.error) {
         showPhase('idle', errors[question.error]);
         return;
       }
-      const understood = resolveReindeerHomophone(question.text, recentQuestions);
-      turn = { question: understood, history: recentQuestions };
+      const understood = cloudTranscript ? question.text : resolveReindeerHomophone(question.text, recentQuestions);
+      turn = { question: understood, history: recentQuestions, ...(cloudTranscript ? { cloudTranscript } : {}) };
       const preview = Array.from(understood).slice(0, 44).join('');
       acknowledged = `我聽到「${preview}${preview === understood ? '' : '…'}」`;
     } else if (isTopic(heard)) {
@@ -474,7 +537,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
     if (controller.signal.aborted || !inRoom) return;
     if (typeof response?.reply !== 'string' || !response.reply) throw new Error('network');
     if (openChat && response.retryVoice === true && !response.endSession) {
-      retryQuestion = turn.question;
+      retryQuestion = turn.cloudTranscript ? { text: turn.question, cloudTranscript: true } : turn.question;
       showPhase('idle', response.reply);
       return;
     }
@@ -504,7 +567,9 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
       speechListener?.dispose();
       speechListener = null;
     }
-    if (phase === 'recognizing' || phase === 'loading') {
+    if (phase === 'recognizing' && Object.hasOwn(errors, error.message)) {
+      showPhase('idle', errors[error.message]);
+    } else if (phase === 'recognizing' || phase === 'loading') {
       speechListener?.dispose();
       speechListener = null;
       showPhase('idle', voiceRoute === OPEN_ROUTE ? '語音辨識暫時開不起來。你可以再試一次。' : localVoiceError, true);

@@ -389,6 +389,17 @@ test('free chat resolves an animal-story follow-up and keeps a real lost-in-the-
   }
 });
 
+test('GPT transcription keeps the literal word 迷路 even immediately after a reindeer conversation', async () => {
+  const app = setup({ openChat: true });
+  const question = '可以講一個迷路的故事嗎？';
+  const history = [{ question: '麋鹿冬天吃什麼？', reply: '牠們愛吃地衣。' }];
+  const response = await app.request(OPEN_CHAT_PATH, { body: { question, history, cloudTranscript: true } });
+  assert.equal(response.status, 200);
+  await response.json();
+  assert.equal(app.fixture.chat().input.at(-2).content[0].text, question);
+  assert.equal((await app.request(OPEN_CHAT_PATH, { body: { question, history, cloudTranscript: true, audio: 'extra' } })).status, 400);
+});
+
 test('open chat supplies intact self-corrections and tells Santa how to use missing or clarified context', async () => {
   const app = setup({ openChat: true });
   const cases = [

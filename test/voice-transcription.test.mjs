@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { OPEN_CHAT_CAPTURE_SECONDS, VOICE_TURN_ID_HEADER } from '../docs/open-chat-turn.js';
+import { RECORD_RATE, wavFromPcm } from '../docs/wav.js';
+import { APPLICATION_LIMIT, SantaBudget } from '../worker/budget.mjs';
+import { createWorker } from '../worker/worker.mjs';
+
+const ORIGIN = 'https://voice-test.example';
+const AUDIO = wavFromPcm(new Uint8Array(RECORD_RATE * 2 + 1_600), RECORD_RATE);
+const COST = 150; // 1.05 seconds, rounded up at USD $0.0045/minute.
+const TURN_ID = '0123456789abcdef'.repeat(2);
+const TEXT = '我不是說迷路，我是說麋鹿的腳印。';
+
+function fixture({ enabled = true, rateLimited = false, total = 0, provider } = {}) {
+  const entries = new Map([['total', total]]);
+  let transactions = Promise.resolve();
+  const ledger = new SantaBudget({ storage: { transaction(fn) {
+    const next = transactions.then(() => fn({
+      get: (key) => entries.get(key), put: (key, value) => entries.set(key, value),
+      delete: (key) => entries.delete(key),
+    }));
+    transactions = next.catch(() => {});
+    return next;
+  } } });
+  const calls = [];
+  const charges = [];
+  const rates = [];
+  const worker = createWorker({ async fetchImpl(url, options) {
+    const call = { url, options, held: entries.get('total') };
+    calls.push(call);
+    return provider ? provider(call) : Response.json({ text: TEXT, languages: [{ code: 'zh' }] });
+  } });
+  const env = {
+    SITE_ORIGIN: ORIGIN,
+    OPEN_CHAT_ENABLED: 'true',
+    OPEN_CHAT_TRANSCRIPTION_ENABLED: String(enabled),
+    OPENAI_API_KEY: 'nonsecret-transcription-test-key',
+    VOICE_RATE_LIMITER: { async limit({ key }) {
+      rates.push(key);
+      return { success: !rateLimited };
+    } },
+    BUDGET: {
+      idFromName(name) { assert.equal(name, 'lifetime-v1'); return name; },
+      get() { return { async fetch(url, options) {
+        const action = new URL(url).pathname.slice(1);
+        const { amount } = JSON.parse(options.body);
+        charges.push([action, amount]);
+        return ledger.fetch(new Request(url, options));
+      } }; },
+    },
+  };
+
+  return {
+    calls, charges, rates, total: () => entries.get('total'),
+    request(path = 'transcribe', { method = 'POST', body = AUDIO, headers, signal } = {}) {
+      return worker.fetch(new Request('https://worker.example/open-chat/' + path, {
+        method, signal,
+        headers: { Origin: ORIGIN, 'Content-Type': 'audio/wav', [VOICE_TURN_ID_HEADER]: TURN_ID, ...headers },
+        body: method === 'POST' ? body : undefined,
+        duplex: 'half',
+      }), env);
+    },
+  };
+}
+
+test('the enabled status advertises transcription and keeps the existing status usable for old pages', async () => {
+  const inactive = fixture({ enabled: false });
+  assert.deepEqual(await (await inactive.request('status', { method: 'GET' })).json(), { available: true });
+  assert.equal((await inactive.request()).status, 503);
+  assert.deepEqual(inactive.calls, []);
+  const app = fixture();
+  assert.deepEqual(await (await app.request('status', { method: 'GET' })).json(), { available: true, transcription: true });
+});
+
+test('uploads only one WAV to GPT-Transcribe with Taiwanese Mandarin context after reserving the shared budget', async () => {
+  const app = fixture();
+  const response = await app.request();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { text: TEXT });
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.match(response.headers.get('Server-Timing'), /transcribe;dur=\d+/u);
+  assert.deepEqual(app.charges, [['reserve', COST], ['settle', COST]]);
+  assert.equal(app.total(), COST);
+  assert.deepEqual(app.rates, ['transcribe:unidentified']);
+  const [{ url, options, held }] = app.calls;
+  assert.equal(app.calls.length, 1);
+  assert.equal(held, COST);
+  assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.redirect, 'manual');
+  assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer nonsecret-transcription-test-key');
+  assert.equal(options.body.get('model'), 'gpt-transcribe');
+  assert.match(options.body.get('prompt'), /繁體中文.*麋鹿.*迷路/u);
+  const file = options.body.get('file');
+  assert.equal(file.type, 'audio/wav');
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), AUDIO);
+});
+
+test('foreign origins, bad IDs, unrelated request bodies and oversized or inconsistent WAV files never spend budget', async () => {
+  const app = fixture();
+  const invalidWav = AUDIO.slice();
+  new DataView(invalidWav.buffer).setUint32(24, 8_000, true);
+  const tooLong = wavFromPcm(new Uint8Array((OPEN_CHAT_CAPTURE_SECONDS * RECORD_RATE + 1) * 2), RECORD_RATE);
+  for (const [options, status] of [
+    [{ headers: { Origin: 'https://other.example' } }, 403],
+    [{ headers: { [VOICE_TURN_ID_HEADER]: 'x' } }, 400],
+    [{ headers: { 'Content-Type': 'application/json' }, body: '{"audio":"data"}' }, 400],
+    [{ headers: { 'Content-Length': String(tooLong.length) } }, 400],
+    [{ body: invalidWav }, 400],
+    [{ body: AUDIO.subarray(0, AUDIO.length - 2) }, 400],
+    [{ body: new ReadableStream({ start(sink) { sink.enqueue(tooLong); sink.close(); } }) }, 400],
+  ]) {
+    assert.equal((await app.request('transcribe', options)).status, status);
+  }
+  assert.deepEqual(app.calls, []);
+  assert.deepEqual(app.charges, []);
+});
+
+test('rate limits, the lifetime ceiling and concurrent duplicate audio IDs block extra paid uploads', async () => {
+  const limited = fixture({ rateLimited: true });
+  assert.equal((await limited.request()).status, 429);
+  assert.deepEqual(limited.charges, []);
+  const spent = fixture({ total: APPLICATION_LIMIT - COST + 1 });
+  const denied = await spent.request();
+  assert.equal(denied.status, 429);
+  assert.deepEqual(await denied.json(), { error: 'budget_limit' });
+  assert.deepEqual(spent.calls, []);
+  const app = fixture({ total: APPLICATION_LIMIT - COST });
+  const responses = await Promise.all([app.request(), app.request()]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.total(), APPLICATION_LIMIT);
+});
+
+test('private numbers are rejected without echoing the text and a silent result can be retried', async () => {
+  for (const [text, status, body] of [
+    ['我的電話是０９１２３４５６７８。', 422, { error: 'private_question' }],
+    ['', 200, { text: '' }],
+  ]) {
+    const app = fixture({ provider: () => Response.json({ text }) });
+    const response = await app.request();
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), body);
+    assert.equal(app.total(), COST);
+  }
+});
+
+test('an aborted provider request keeps its reserved cost and cannot return or upload the same audio again', async () => {
+  let started;
+  const arrived = new Promise((resolve) => { started = resolve; });
+  const app = fixture({ provider: ({ options }) => {
+    started();
+    return new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+  } });
+  const controller = new AbortController();
+  const pending = app.request('transcribe', { signal: controller.signal });
+  const early = await Promise.race([pending.then((response) => response.status), arrived.then(() => 'started')]);
+  assert.equal(early, 'started');
+  controller.abort();
+  assert.equal((await pending).status, 499);
+  assert.equal((await app.request()).status, 409);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.total(), COST);
+});

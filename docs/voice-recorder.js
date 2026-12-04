@@ -106,7 +106,7 @@ function waitWhileActive(promise, signal) {
 }
 
 export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS, {
-  onSamples, speechEnding,
+  onSamples, speechEnding, keepSamples = false,
 } = {}) {
   if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet || signal.aborted) {
     throw new Error('Microphone unavailable');
@@ -149,7 +149,8 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
 
   const inputRate = context.sampleRate;
   const speech = createSpeechWindow(inputRate, maxSeconds, speechEnding);
-  const resample = onSamples && createSpeechResampler(inputRate);
+  const resample = (onSamples || keepSamples) && createSpeechResampler(inputRate);
+  const retained = keepSamples ? new Float32Array(RECORD_RATE * maxSeconds) : null;
   const blocks = [];
   let buffered = 0;
   let emitted = 0;
@@ -166,8 +167,9 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     pcm = pcm.subarray(0, RECORD_RATE * maxSeconds - emitted);
     buffered = 0;
     blocks.length = 0;
+    retained?.set(pcm, emitted);
     emitted += pcm.length;
-    if (pcm.length) onSamples(pcm);
+    if (pcm.length) onSamples?.(pcm);
   }
 
   function stop(discard = false) {
@@ -183,8 +185,9 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     recorder.disconnect();
     mute.disconnect();
     if (!discard && heardSpeech) {
-      if (onSamples) flush();
-      resolveRecording(onSamples ? true : resampleSpeech(blocks, inputRate, maxSeconds));
+      if (resample) flush();
+      resolveRecording(retained ? retained.subarray(0, emitted) :
+        onSamples ? true : resampleSpeech(blocks, inputRate, maxSeconds));
     } else {
       resolveRecording(null);
     }
@@ -206,7 +209,7 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     if (!heardSpeech && buffered - blocks[0].length >= inputRate * LEAD_IN_SECONDS) {
       buffered -= blocks.shift().length;
     }
-    if (onSamples && heardSpeech && buffered >= inputRate * STREAM_BATCH_SECONDS) flush();
+    if (resample && heardSpeech && buffered >= inputRate * STREAM_BATCH_SECONDS) flush();
     if (done || emitted >= RECORD_RATE * maxSeconds) stop();
   };
   if (signal.aborted) abort();

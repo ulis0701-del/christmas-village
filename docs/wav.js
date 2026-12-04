@@ -35,6 +35,16 @@ export function wavFromPcm(pcm, sampleRate) {
   return bytes;
 }
 
+export function wavFromSpeech(samples) {
+  const pcm = new Uint8Array(samples.length * 2);
+  const view = new DataView(pcm.buffer);
+  for (let index = 0; index < samples.length; index++) {
+    const value = Math.max(-1, Math.min(1, samples[index]));
+    view.setInt16(index * 2, Math.min(32767, Math.round(value * 32768)), true);
+  }
+  return wavFromPcm(pcm, RECORD_RATE);
+}
+
 export function toBase64(bytes) {
   const strings = [];
   for (let start = 0; start < bytes.length; start += 8192) {

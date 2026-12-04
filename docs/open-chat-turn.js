@@ -22,13 +22,15 @@ export function readOpenQuestion(value, limit = OPEN_CHAT_QUESTION_LIMIT) {
   return { text };
 }
 
-function isPair(value, first, second) {
+function hasFields(value, ...fields) {
   return value && typeof value === 'object' && !Array.isArray(value) &&
-    Object.hasOwn(value, first) && Object.hasOwn(value, second) && Object.keys(value).length === 2;
+    Object.keys(value).length === fields.length && fields.every((field) => Object.hasOwn(value, field));
 }
 
 export function readOpenTurn(body) {
-  if (!isPair(body, 'question', 'history') ||
+  const cloud = body?.cloudTranscript === true;
+  const fields = cloud ? ['question', 'history', 'cloudTranscript'] : ['question', 'history'];
+  if (!hasFields(body, ...fields) ||
       !Array.isArray(body.history) || body.history.length > OPEN_CHAT_HISTORY_TURNS) {
     return { error: 'bad_question' };
   }
@@ -36,11 +38,11 @@ export function readOpenTurn(body) {
   if (question.error) return question;
   const history = [];
   for (const turn of body.history) {
-    if (!isPair(turn, 'question', 'reply')) return { error: 'bad_question' };
+    if (!hasFields(turn, 'question', 'reply')) return { error: 'bad_question' };
     const previous = readOpenQuestion(turn.question);
     const reply = readOpenQuestion(turn.reply, OPEN_CHAT_REPLY_LIMIT);
     if (previous.error || reply.error) return previous.error ? previous : reply;
     history.push({ question: previous.text, reply: reply.text });
   }
-  return { turn: { question: question.text, history } };
+  return { turn: { question: question.text, history, ...(cloud ? { cloudTranscript: true } : {}) } };
 }

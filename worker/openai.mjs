@@ -100,6 +100,23 @@ async function requestJson(send, path, options) {
   return response.json();
 }
 
+export async function transcribeSpeech({ apiKey, wav, fetchImpl = fetch, signal }) {
+  const send = upstream(apiKey, fetchImpl);
+  const body = new FormData();
+  body.set('model', 'gpt-transcribe');
+  body.set('file', new Blob([wav], { type: 'audio/wav' }), 'question.wav');
+  body.set('response_format', 'json');
+  body.set('prompt', '請依原話轉錄台灣華語，使用繁體中文並保留停頓後的改口。場景詞彙有小萊姆、聖誕老公公、雪橇、麋鹿、迷路、鹿角、木屋。');
+  body.append('languages[]', 'zh');
+  for (const word of ['小萊姆', '聖誕老公公', '雪橇', '麋鹿', '迷路', '鹿角']) body.append('keywords[]', word);
+  const timeout = AbortSignal.timeout(9_000);
+  const result = await requestJson(send, '/audio/transcriptions', {
+    method: 'POST', body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (typeof result?.text !== 'string') throw new Error('Invalid transcription response');
+  return result.text;
+}
+
 async function moderate(send, messages, signal) {
   signal?.throwIfAborted();
   const options = jsonRequest({
@@ -238,10 +255,10 @@ async function speakReplyParts(send, settings, { leadInput, supplementInput, con
 }
 
 export async function runOpenConversation({
-  apiKey, question, history, fetchImpl = fetch, onTiming, signal, onVoiceCost, onPart, leadOnly = false,
+  apiKey, question, history, cloudTranscript, fetchImpl = fetch, onTiming, signal, onVoiceCost, onPart, leadOnly = false,
 }) {
   const send = upstream(apiKey, fetchImpl);
-  const understood = prepareVoiceQuestion(resolveReindeerHomophone(question, history));
+  const understood = prepareVoiceQuestion(cloudTranscript ? question : resolveReindeerHomophone(question, history));
   const recent = history.map((turn) => ({ ...turn, question: prepareVoiceQuestion(turn.question) }));
   const messages = [...recent.flatMap((turn) => [turn.question, turn.reply]), understood];
   const lastTurn = recent.at(-1);

@@ -1,16 +1,21 @@
 import { isTopic, MAX_RECENT_TOPICS } from '../docs/voice-topics.js';
-import { OPEN_CHAT_BYTE_LIMIT, readOpenTurn, VOICE_TURN_ID_HEADER, VOICE_TURN_ID_PATTERN } from '../docs/open-chat-turn.js';
+import { OPEN_CHAT_BYTE_LIMIT, OPEN_CHAT_CAPTURE_SECONDS, readOpenQuestion, readOpenTurn, VOICE_TURN_ID_HEADER, VOICE_TURN_ID_PATTERN } from '../docs/open-chat-turn.js';
 import { VOICE_STREAM_TYPE } from '../docs/voice-reply-stream.js';
+import { RECORD_RATE } from '../docs/wav.js';
 import { SantaBudget, budgetRequest, TURN_ALREADY_RECEIVED } from './budget.mjs';
-import { runConversation, runOpenConversation, TURN_RESERVATION, wantsVoiceDetail } from './openai.mjs';
+import { runConversation, runOpenConversation, transcribeSpeech, TURN_RESERVATION, wantsVoiceDetail } from './openai.mjs';
 
 export { SantaBudget };
 
 const MAX_BODY = 512;
+const WAV_HEADER_SIZE = 44;
+const PCM_BYTES_PER_SECOND = RECORD_RATE * 2;
+const MAX_RECORDING_BYTES = WAV_HEADER_SIZE + OPEN_CHAT_CAPTURE_SECONDS * PCM_BYTES_PER_SECOND;
+const TRANSCRIPTION_MICROS_PER_SECOND = 75; // GPT-Transcribe, USD $0.0045 per minute.
 const decoder = new TextDecoder();
 
-async function readBody(request, byteLimit) {
-  if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json' || !request.body) {
+async function readBytes(request, type, byteLimit) {
+  if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== type || !request.body) {
     throw new Error('Invalid request body');
   }
   if (Number(request.headers.get('Content-Length')) > byteLimit) throw new Error('Oversize body');
@@ -33,7 +38,23 @@ async function readBody(request, byteLimit) {
     data.set(chunk, position);
     position += chunk.byteLength;
   }
-  return JSON.parse(decoder.decode(data));
+  return data;
+}
+
+function recordingCost(bytes) {
+  const size = bytes.byteLength - WAV_HEADER_SIZE;
+  if (size < 2 || size % 2) throw new Error('Invalid microphone recording size');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (offset, end) => decoder.decode(bytes.subarray(offset, end));
+  if (tag(0, 4) !== 'RIFF' || tag(8, 16) !== 'WAVEfmt ' || tag(36, 40) !== 'data' ||
+      view.getUint32(4, true) !== bytes.byteLength - 8 || view.getUint32(16, true) !== 16 ||
+      view.getUint16(20, true) !== 1 || view.getUint16(22, true) !== 1 ||
+      view.getUint32(24, true) !== RECORD_RATE || view.getUint32(28, true) !== PCM_BYTES_PER_SECOND ||
+      view.getUint16(32, true) !== 2 || view.getUint16(34, true) !== 16 ||
+      view.getUint32(40, true) !== size) {
+    throw new Error('Invalid microphone WAV format');
+  }
+  return Math.ceil(size / PCM_BYTES_PER_SECOND) * TRANSCRIPTION_MICROS_PER_SECOND;
 }
 
 function keyFor(env, openChat) {
@@ -106,9 +127,14 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const openChat = path.startsWith('/open-chat/');
       const route = openChat ? '/open-chat' : '/public-voice';
       const apiKey = keyFor(env, openChat);
-      if (request.method === 'GET' && path === `${route}/status`) return json({ available: Boolean(apiKey) });
-      if (request.method !== 'POST' || path !== `${route}/turn`) return json({ error: 'not_found' }, 404);
+      const transcriptionEnabled = Boolean(apiKey && openChat && env.OPEN_CHAT_TRANSCRIPTION_ENABLED === 'true');
+      const transcribe = openChat && path === `${route}/transcribe`;
+      if (request.method === 'GET' && path === `${route}/status`) {
+        return json({ available: Boolean(apiKey), ...(transcriptionEnabled ? { transcription: true } : {}) });
+      }
+      if (request.method !== 'POST' || (!transcribe && path !== `${route}/turn`)) return json({ error: 'not_found' }, 404);
       if (!apiKey) return json({ error: 'voice_unavailable' }, 503);
+      if (transcribe && !transcriptionEnabled) return json({ error: 'transcription_unavailable' }, 503);
       const signal = request.signal;
       const cancelled = () => json({ error: 'turn_cancelled' }, 499);
       if (signal.aborted) return cancelled();
@@ -117,22 +143,30 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         return json({ error: 'bad_turn_id' }, 400);
       }
 
-      let turn;
+      let turn, wav, audioCost;
       try {
-        turn = await readBody(request, openChat ? OPEN_CHAT_BYTE_LIMIT : MAX_BODY);
+        if (transcribe) {
+          wav = await readBytes(request, 'audio/wav', MAX_RECORDING_BYTES);
+          audioCost = recordingCost(wav);
+        } else {
+          const bytes = await readBytes(request, 'application/json', openChat ? OPEN_CHAT_BYTE_LIMIT : MAX_BODY);
+          turn = JSON.parse(decoder.decode(bytes));
+        }
       } catch {
-        return signal.aborted ? cancelled() : json({ error: openChat ? 'bad_question' : 'bad_topic' }, 400);
+        const error = transcribe ? 'bad_audio' : openChat ? 'bad_question' : 'bad_topic';
+        return signal.aborted ? cancelled() : json({ error }, 400);
       }
-      if (openChat) {
+      if (!transcribe && openChat) {
         const parsed = readOpenTurn(turn);
         if (parsed.error) return json({ error: parsed.error }, parsed.error === 'private_question' ? 422 : 400);
         turn = parsed.turn;
-      } else if (!validTopicTurn(turn)) {
+      } else if (!transcribe && !validTopicTurn(turn)) {
         return json({ error: 'bad_topic' }, 400);
       }
 
       const id = clientId ?? crypto.randomUUID();
-      const wantsParts = openChat && request.headers.get('Accept') === VOICE_STREAM_TYPE && wantsVoiceDetail(turn.question);
+      const wantsParts = !transcribe && openChat && request.headers.get('Accept') === VOICE_STREAM_TYPE &&
+        wantsVoiceDetail(turn.question);
       const timings = [];
       const onTiming = (name, since) => timings.push(`${name};dur=${Math.round(performance.now() - since)}`);
 
@@ -142,6 +176,35 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         if (reserved.status !== 409) return 'budget_unavailable';
         if (clientId !== null && (await reserved.json()).error === TURN_ALREADY_RECEIVED) return TURN_ALREADY_RECEIVED;
         return 'budget_limit';
+      }
+
+      async function settle(cost) {
+        const settleAt = performance.now();
+        const settled = await budgetRequest(env, 'settle', id, cost);
+        onTiming('budget-settle', settleAt);
+        return settled.ok;
+      }
+
+      async function answerRecording() {
+        const started = !signal.aborted;
+        let text;
+        if (started) {
+          const startAt = performance.now();
+          try {
+            text = await transcribeSpeech({ apiKey, wav, fetchImpl, signal });
+          } catch { /* The provider may still have processed the clip. */ }
+          onTiming('transcribe', startAt);
+        }
+        if (!await settle(started ? audioCost : 0)) return json({ error: 'budget_unavailable' }, 503);
+        if (signal.aborted) return cancelled();
+        if (text === undefined) return json({ error: 'transcription_unavailable' }, 503);
+        const checked = readOpenQuestion(text);
+        if (checked.error === 'private_question') return json({ error: checked.error }, 422);
+        if (checked.error && /[\p{L}\p{Nd}]/u.test(text)) return json({ error: checked.error }, 400);
+        onTiming('worker-total', requestAt);
+        headers['Server-Timing'] = timings.join(', ');
+        headers['Access-Control-Expose-Headers'] = 'Server-Timing';
+        return json({ text: checked.text ?? '' });
       }
 
       async function answer(turnSignal, onPart, leadOnly = false) {
@@ -159,11 +222,8 @@ export function createWorker({ fetchImpl = fetch } = {}) {
 
         // An uncertain provider failure keeps the full reservation. A free
         // moderation failure or known Live usage can settle without a reply.
-        if (cost !== undefined) {
-          const settleAt = performance.now();
-          const settled = await budgetRequest(env, 'settle', id, cost);
-          onTiming('budget-settle', settleAt);
-          if (!settled.ok) return { error: 'budget_unavailable', status: 503 };
+        if (cost !== undefined && !await settle(cost)) {
+          return { error: 'budget_unavailable', status: 503 };
         }
         onTiming('worker-total', requestAt);
         if (turnSignal.aborted) return { error: 'turn_cancelled', status: 499 };
@@ -174,15 +234,16 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       async function handleTurn() {
         try {
           const rateAt = performance.now();
+          const ip = request.headers.get('CF-Connecting-IP') || 'unidentified';
           const { success } = await env.VOICE_RATE_LIMITER.limit({
-            key: request.headers.get('CF-Connecting-IP') || 'unidentified',
+            key: transcribe ? 'transcribe:' + ip : ip,
           });
           onTiming('rate-check', rateAt);
           if (signal.aborted) return cancelled();
           if (!success) return json({ error: 'rate_limit' }, 429);
           const reserveAt = performance.now();
           let staged = wantsParts;
-          let reserveError = await reserve(staged ? 2 * TURN_RESERVATION : TURN_RESERVATION);
+          let reserveError = await reserve(transcribe ? audioCost : staged ? 2 * TURN_RESERVATION : TURN_RESERVATION);
           if (staged && reserveError === 'budget_limit' && !signal.aborted) {
             staged = false;
             reserveError = await reserve(TURN_RESERVATION);
@@ -193,6 +254,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
             return json({ error: reserveError }, status);
           }
 
+          if (transcribe) return await answerRecording();
           if (staged) return streamVoiceReply(signal, headers, ctx, answer, timings);
           const { result, error, status } = await answer(signal, undefined, wantsParts);
           if (error) return json({ error }, status);

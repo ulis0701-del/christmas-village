@@ -54,6 +54,7 @@ function createListener(url, loadTimeout, decodeTimeout, result, streaming = fal
   const worker = new Worker(url, { type: 'module' });
   let pending = null;
   let disposed = false;
+  let prepared = false;
   let draft = '';
   let utterance = 0;
 
@@ -86,7 +87,8 @@ function createListener(url, loadTimeout, decodeTimeout, result, streaming = fal
   worker.onerror = worker.onmessageerror = dispose;
 
   const listener = {
-    ready: request({ type: 'prepare' }, loadTimeout),
+    ready: request({ type: 'prepare' }, loadTimeout).then(() => { prepared = true; }),
+    get prepared() { return prepared && !disposed; },
     async listen(samples, recent) {
       const data = await request({ type: 'detect', samples }, decodeTimeout, [samples.buffer]);
       return result(data, recent);
@@ -103,6 +105,7 @@ function createListener(url, loadTimeout, decodeTimeout, result, streaming = fal
 
   return {
     ...listener,
+    get prepared() { return listener.prepared; },
     append(samples) { send({ type: 'append', samples, utterance }, [samples.buffer]); },
     ending() { return speechEnding(draft); },
     async finish() { return result(await request({ type: 'finish' }, decodeTimeout)); },
