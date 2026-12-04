@@ -1,6 +1,6 @@
 import { isTopic, MAX_RECENT_TOPICS } from '../docs/voice-topics.js';
-import { OPEN_CHAT_BYTE_LIMIT, readOpenTurn } from '../docs/open-chat-turn.js';
-import { SantaBudget, budgetRequest } from './budget.mjs';
+import { OPEN_CHAT_BYTE_LIMIT, readOpenTurn, VOICE_TURN_ID_HEADER, VOICE_TURN_ID_PATTERN } from '../docs/open-chat-turn.js';
+import { SantaBudget, budgetRequest, TURN_ALREADY_RECEIVED } from './budget.mjs';
 import { runConversation, runOpenConversation, TURN_RESERVATION } from './openai.mjs';
 
 export { SantaBudget };
@@ -55,7 +55,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const headers = {
         'Access-Control-Allow-Origin': origin,
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'content-type',
+        'Access-Control-Allow-Headers': `content-type, ${VOICE_TURN_ID_HEADER}`,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         Vary: 'Origin',
@@ -77,6 +77,10 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const signal = request.signal;
       const cancelled = () => json({ error: 'turn_cancelled' }, 499);
       if (signal.aborted) return cancelled();
+      const clientId = request.headers.get(VOICE_TURN_ID_HEADER);
+      if (clientId !== null && (clientId.length !== 32 || !VOICE_TURN_ID_PATTERN.test(clientId))) {
+        return json({ error: 'bad_turn_id' }, 400);
+      }
 
       let turn;
       try {
@@ -92,7 +96,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         return json({ error: 'bad_topic' }, 400);
       }
 
-      const id = crypto.randomUUID();
+      const id = clientId ?? crypto.randomUUID();
       const timings = [];
       const onTiming = (name, since) => timings.push(`${name};dur=${Math.round(performance.now() - since)}`);
       async function handleTurn() {
@@ -105,7 +109,12 @@ export function createWorker({ fetchImpl = fetch } = {}) {
           const reserveAt = performance.now();
           const reserved = await budgetRequest(env, 'reserve', id, TURN_RESERVATION);
           onTiming('budget-reserve', reserveAt);
-          if (reserved.status === 409) return json({ error: 'budget_limit' }, 429);
+          if (reserved.status === 409) {
+            if (clientId !== null && (await reserved.json()).error === TURN_ALREADY_RECEIVED) {
+              return json({ error: TURN_ALREADY_RECEIVED }, 409);
+            }
+            return json({ error: 'budget_limit' }, 429);
+          }
           if (!reserved.ok) return json({ error: 'budget_unavailable' }, 503);
 
           let cost = 0;

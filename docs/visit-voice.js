@@ -1,7 +1,7 @@
 import { fromBase64 } from './wav.js?v=7';
 import {
-  OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
-} from './open-chat-turn.js?v=10';
+  OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
+} from './open-chat-turn.js?v=11';
 import { recordSpeech } from './voice-recorder.js?v=10';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=10';
 import { resolveReindeerHomophone } from './voice-context.js?v=2';
@@ -43,6 +43,7 @@ const errors = {
   rate_limit: '老公公現在有點忙，請稍等一下再說。',
   voice_unavailable: '語音聊天暫時沒接上。等一下可以再點一次。',
   microphone_lost: '麥克風已中斷。接好後可以再點一次。',
+  turn_already_received: '剛才那句已送出。可以點一下重說。',
 };
 const initialPrompt = '點一下，看到「我在聽」再說話。';
 const choosePrompt = '還想聊，點嘴巴或選一個問題。';
@@ -172,8 +173,10 @@ function warmQuestionListener(route) {
 }
 
 async function postTurn(route, turn, signal) {
+  const turnId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (byte) => byte.toString(16).padStart(2, '0')).join('');
   const response = await fetch(`${api}${route}/turn`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', [VOICE_TURN_ID_HEADER]: turnId },
     body: JSON.stringify(turn), signal,
   });
   const data = await response.json();

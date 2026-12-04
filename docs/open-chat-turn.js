@@ -3,6 +3,8 @@ export const OPEN_CHAT_QUESTION_LIMIT = 144;
 export const OPEN_CHAT_REPLY_LIMIT = 96;
 export const OPEN_CHAT_BYTE_LIMIT = 4_096;
 export const OPEN_CHAT_CAPTURE_SECONDS = 18;
+export const VOICE_TURN_ID_HEADER = 'Idempotency-Key';
+export const VOICE_TURN_ID_PATTERN = /^[0-9a-f]{32}$/u;
 
 const privateDetails = /(?:我(?:的名字)?叫|我的(?:名字|住址|地址|[學学]校)(?:是|叫|在)|我(?:家)?住在|我家在|我[讀读](?:的是|在|的[學学]校)|https?:\/\/|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\p{Nd}[\s()（）+＋-]*){6,})/iu;
 const privateContact = /我(?:的)?(?:[聯联][絡络]方式|(?:[電电][話话]|手[機机]|[聯联][絡络][電电][話话])(?:[號号][碼码])?)\s*(?:是|叫|在|[:：]|(?=[零〇一二三四五六七八九幺\p{Nd}]))/u;
