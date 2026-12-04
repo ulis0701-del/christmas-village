@@ -63,6 +63,7 @@ let chatActive = false;
 let phase = 'idle';
 let recentTopics = [];
 let recentQuestions = [];
+let retryQuestion = null;
 let operation = null;
 let speechListener = null;
 let audioContext = null;
@@ -92,7 +93,9 @@ function showPhase(next, message, offerTopics = false) {
   const canRepeat = next === 'waiting' && voiceRoute === OPEN_ROUTE;
   mouth.disabled = busy || budgetDepleted;
   startChat.disabled = (busy && !canRepeat) || budgetDepleted;
-  talkLabel.textContent = canRepeat ? '重說這句' : (talkLabels[next] ?? '準備中…');
+  if (canRepeat) talkLabel.textContent = '重說這句';
+  else if (!busy && retryQuestion) talkLabel.textContent = '重試回答';
+  else talkLabel.textContent = talkLabels[next] ?? '準備中…';
   endChat.hidden = !chatActive;
   listenAgain.hidden = !hasAudio(lastReply);
   listenAgain.disabled = busy && next !== 'recording';
@@ -128,6 +131,7 @@ function clearSession({ keepReply = false } = {}) {
   chatActive = false;
   recentTopics = [];
   recentQuestions = [];
+  retryQuestion = null;
   speechListener?.dispose();
   speechListener = null;
   reply.textContent = keepReply ? (lastReply?.reply ?? '') : '';
@@ -344,9 +348,11 @@ async function listenForSpeech(context, signal, openChat) {
   }
 }
 
-async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
+async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswer = false } = {}) {
   if (!inRoom || operation || budgetDepleted) return;
   if (!automatic) options.open = false;
+  const savedQuestion = retryAnswer ? retryQuestion : null;
+  retryQuestion = null;
   chatActive = true;
   if (!automatic) reply.textContent = '';
   operation = new AbortController();
@@ -364,7 +370,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
       showPhase('idle', initialPrompt);
       return;
     }
-    const heard = chosenTopic ?? await listenForSpeech(context, controller.signal, openChat);
+    const heard = chosenTopic ?? (openChat ? savedQuestion : null) ?? await listenForSpeech(context, controller.signal, openChat);
     if (controller.signal.aborted) return;
 
     let turn, acknowledged;
@@ -393,6 +399,11 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
     finally { clearTimeout(timeout); }
     if (controller.signal.aborted) return;
     if (typeof response.reply !== 'string' || !response.reply) throw new Error('network');
+    if (openChat && response.retryVoice === true && !response.endSession) {
+      retryQuestion = turn.question;
+      showPhase('idle', response.reply);
+      return;
+    }
     if (openChat) {
       const safeReply = readOpenQuestion(response.reply, OPEN_CHAT_REPLY_LIMIT);
       if (!safeReply.error && !response.endSession) {
@@ -437,7 +448,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
 mouth.addEventListener('click', () => { void doTurn(); });
 startChat.addEventListener('click', () => {
   if (phase === 'waiting' && voiceRoute === OPEN_ROUTE) cancelTurn();
-  void doTurn();
+  void doTurn({ retryAnswer: true });
 });
 topicChoices.addEventListener('click', ({ target }) => {
   const topic = target.closest('button')?.dataset.santaTopic;

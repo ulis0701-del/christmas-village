@@ -28,6 +28,7 @@ const detailOpener = /^(?:你)?(?:可以|能不能|[請请])?\s*(?:再)?多[說�
 const ADULT_REPLY = '我們先停一下，請身邊信任的大人來陪你，好嗎？';
 const SHORT_REPLY = '爺爺聽見了。你還想跟我分享什麼呢？';
 const TRY_AGAIN = '爺爺想聽懂你的問題。可以再用短短一句說一次嗎？';
+const REPLY_DELAYED = '這次回覆等得比較久，可以重試。';
 const QUESTION_REPLIES = Object.freeze({
   reindeer_food: '麋鹿吃草和嫩葉，冬天也會吃地衣喔！',
   reindeer_flight: '童話裡的麋鹿會飛。真的麋鹿跑得快，牠們不會飛喔！',
@@ -115,6 +116,7 @@ async function voiceTurn(send, { instructions, input, fallback, limit, guidance 
   onVoiceCost?.(cost);
   signal?.throwIfAborted();
   if (result.blocked) return safetyReply(cost);
+  if (result.startTimedOut) return { cost, reply: REPLY_DELAYED, audio: null, endSession: false, retryVoice: true };
   if (!transcript.trim()) return { cost, reply: fallback, audio: null, endSession: false };
 
   const cleaned = cleanWords(transcript, Infinity, { asSanta: true }).replace(/小莱姆/gu, GUEST);

@@ -213,6 +213,43 @@ function turnFixture({ afterClose, holdFinalization, review = () => Response.jso
   return { question, fixture, say, turn, moderation, timings, released: () => released };
 }
 
+test('a reply that has not started closes after six seconds and can be requested again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const trial = turnFixture({
+    afterClose: ({ audio, caption }) => {
+      audio(320, 2_200);
+      caption(REPLY);
+    },
+  });
+  await trial.fixture.ready;
+  t.mock.timers.tick(5_900);
+  assert.equal(trial.fixture.state.closeAt, null);
+  t.mock.timers.tick(100);
+  const closeAt = trial.fixture.state.closeAt;
+  if (closeAt === null) t.mock.timers.tick(18_000);
+  const result = await trial.turn;
+  assert.equal(closeAt, 0);
+  assert.equal(result.retryVoice, true);
+  assert.equal(result.audio, null);
+  assert.equal(result.cost, 2500);
+  assert.deepEqual(trial.moderation, [[trial.question]]);
+});
+
+test('reply audio that starts in time can finish beyond the six-second start deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const trial = turnFixture({});
+  await trial.fixture.ready;
+  t.mock.timers.tick(5_800);
+  trial.fixture.audio(320, 2_200);
+  t.mock.timers.tick(400);
+  assert.equal(trial.fixture.state.closeAt, null);
+  await trial.say();
+  const result = await trial.turn;
+  assert.equal(result.retryVoice, undefined);
+  assert.equal(result.reply, REPLY);
+  assert.ok(result.audio);
+});
+
 test('a stable sentence is reviewed once while the connection is still finalizing', async () => {
   const trial = turnFixture({ holdFinalization: true });
   await trial.say();

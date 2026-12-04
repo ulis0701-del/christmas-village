@@ -7,6 +7,7 @@ const SAMPLE_BYTES = 2;
 const BYTES_PER_MS = RATE * SAMPLE_BYTES / 1_000;
 const FRAME_MS = 100;
 const TURN_MS = 18_000;
+const FIRST_VOICE_MS = 6_000;
 const FINALIZE_MS = 2_000;
 const MAX_AUDIO_BYTES = (TURN_MS + FINALIZE_MS) * BYTES_PER_MS;
 const MAX_TRANSCRIPT_LENGTH = 512;
@@ -75,12 +76,14 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
     let timedTranscript = true;
     let awaitingWords = false;
     let reviewStarted = false;
+    let startTimedOut = false;
     let startedAt;
     let closingAt;
     let closing = false;
     let complete = false;
     let ended = false;
     let tick;
+    let firstVoiceTimer;
     let closeTimer;
     const deadline = setTimeout(() => {
       if (startedAt === undefined) finish(new Error('GPT-Live startup timed out'));
@@ -91,6 +94,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       if (ended) return;
       ended = true;
       clearTimeout(deadline);
+      clearTimeout(firstVoiceTimer);
       clearTimeout(closeTimer);
       clearInterval(tick);
       signal?.removeEventListener('abort', cancelTurn);
@@ -103,6 +107,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
     function collected(seconds, blocked = false, finalized = false) {
       const cost = Number.isFinite(seconds) && seconds >= 0 && seconds <= RESERVED_SECONDS
         ? costFor(seconds) : TURN_RESERVATION;
+      if (startTimedOut && !blocked) return { ...noVoice(cost), startTimedOut: true };
       if (!complete || blocked) return noVoice(cost, blocked);
       const begin = Math.max(0, firstVoice - 120 * BYTES_PER_MS);
       const end = Math.min(written, endVoice + 220 * BYTES_PER_MS);
@@ -121,6 +126,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       closing = true;
       complete = hasCompleteReply;
       clearTimeout(deadline);
+      clearTimeout(firstVoiceTimer);
       clearInterval(tick);
       clearTimeout(closeTimer);
       closingAt = performance.now();
@@ -162,6 +168,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
         const offset = written + i;
         if (firstVoice < 0) {
           firstVoice = offset;
+          clearTimeout(firstVoiceTimer);
           if (startedAt !== undefined) onTiming?.('live-first-voice', startedAt);
         } else if (offset - endVoice >= PHRASE_PAUSE_MS * BYTES_PER_MS &&
                    offset - lastTextByte >= TRANSCRIPT_STABLE_MS * BYTES_PER_MS && SENTENCE_END.test(transcript)) {
@@ -245,6 +252,11 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
             onTiming?.('live-start', handshakeAt);
             if (signal?.aborted) requestClose(false);
             else {
+              firstVoiceTimer = setTimeout(() => {
+                startTimedOut = true;
+                onTiming?.('live-voice-start-timeout', startedAt);
+                requestClose(false);
+              }, FIRST_VOICE_MS);
               tick = setInterval(clockVoice, FRAME_MS);
               clockVoice();
             }
