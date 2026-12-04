@@ -2,9 +2,7 @@ import { MAX_RECORD_SECONDS, RECORD_RATE, trimInitialSilence } from './wav.js?v=
 
 const worklets = new WeakMap();
 const INITIAL_WAIT_SECONDS = 7;
-const END_PAUSE_SECONDS = 1.08;
-const QUESTION_PAUSE_SECONDS = .64;
-const CONTINUATION_PAUSE_SECONDS = 1.65;
+const END_PAUSE_SECONDS = { short: .64, question: .96, ordinary: 1.08, continuation: 2.3 };
 const LEAD_IN_SECONDS = .64;
 const STREAM_BATCH_SECONDS = .12;
 
@@ -44,7 +42,7 @@ export function resampleSpeech(blocks, inputRate, maxSeconds = MAX_RECORD_SECOND
   return createSpeechResampler(inputRate)(blocks).subarray(0, RECORD_RATE * maxSeconds);
 }
 
-export function createSpeechWindow(rate, maxSeconds, questionComplete = () => false, expectsContinuation = () => false) {
+export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordinary') {
   const calibrationFrames = .16 * rate;
   let frames = 0;
   let firstVoice = -1;
@@ -86,10 +84,9 @@ export function createSpeechWindow(rate, maxSeconds, questionComplete = () => fa
 
       const heard = firstVoice >= 0;
       const quietFrames = frames - lastVoice;
-      let pause = END_PAUSE_SECONDS;
-      if (heard && quietFrames >= QUESTION_PAUSE_SECONDS * rate) {
-        if (expectsContinuation()) pause = CONTINUATION_PAUSE_SECONDS;
-        else if (questionComplete()) pause = QUESTION_PAUSE_SECONDS;
+      let pause = END_PAUSE_SECONDS.ordinary;
+      if (heard && quietFrames >= END_PAUSE_SECONDS.short * rate) {
+        pause = END_PAUSE_SECONDS[speechEnding()] ?? pause;
       }
       const done = heard ? quietFrames >= pause * rate || (frames - firstVoice) >= maxSeconds * rate
         : frames >= INITIAL_WAIT_SECONDS * rate;
@@ -109,7 +106,7 @@ function waitWhileActive(promise, signal) {
 }
 
 export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS, {
-  onSamples, questionComplete, expectsContinuation,
+  onSamples, speechEnding,
 } = {}) {
   if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet || signal.aborted) {
     throw new Error('Microphone unavailable');
@@ -151,7 +148,7 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   }
 
   const inputRate = context.sampleRate;
-  const speech = createSpeechWindow(inputRate, maxSeconds, questionComplete, expectsContinuation);
+  const speech = createSpeechWindow(inputRate, maxSeconds, speechEnding);
   const resample = onSamples && createSpeechResampler(inputRate);
   const blocks = [];
   let buffered = 0;

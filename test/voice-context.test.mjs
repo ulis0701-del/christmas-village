@@ -40,6 +40,21 @@ test('natural fillers in a follow-up keep its context without changing a differe
   assert.equal(prepareVoiceQuestion('那你可以降一个麋鹿的故事吗'), '可以說一件麋鹿的小故事嗎？');
 });
 
+test('tracks in a corrected sleigh question keep the animal name, while a real lost person keeps theirs', () => {
+  const correction = '雪橇可以飞吗喂不对我是说迷路的脚印长什么样子';
+  const tracks = '那迷路的腳印長什麼樣子？';
+  assert.equal(resolveReindeerHomophone(correction, []), correction.replace('迷路', '麋鹿'));
+  assert.equal(resolveReindeerHomophone(tracks, [reindeerTurn]), tracks.replace('迷路', '麋鹿'));
+  assert.equal(resolveReindeerHomophone(tracks, []), tracks);
+  for (const literal of [
+    '我迷路的腳印長什麼樣子？',
+    '可以飛嗎？不對我是說迷路的小孩留下什麼腳印？',
+    '雪橇可以飛嗎？不對，我是說我剛剛迷路的腳印長什麼樣子？',
+  ]) {
+    assert.equal(resolveReindeerHomophone(literal, [reindeerTurn]), literal);
+  }
+});
+
 test('a reply that directly introduces the reindeer establishes the topic', () => {
   const history = [{ question: '誰拉你的雪橇？', reply: '是麋鹿幫我拉雪橇。' }];
   assert.equal(resolveReindeerHomophone('我想聽聽迷路的故事。', history), '我想聽聽麋鹿的故事。');

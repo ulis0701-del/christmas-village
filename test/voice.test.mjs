@@ -389,6 +389,47 @@ test('free chat resolves an animal-story follow-up and keeps a real lost-in-the-
   }
 });
 
+test('open chat supplies intact self-corrections and tells Santa how to use missing or clarified context', async () => {
+  const app = setup({ openChat: true });
+  const cases = [
+    ['小狗有幾隻腳欸不對我是問小雞', []],
+    ['那隻動物吃什麼？', []],
+    ['小兔子。', [{ question: '那隻動物吃什麼？', reply: '你說的是哪種動物呀？' }]],
+    ['我今天有一點難過。', []],
+  ];
+  for (const [question, history] of cases) {
+    const response = await app.request(OPEN_CHAT_PATH, { body: { question, history } });
+    assert.equal(response.status, 200);
+    await response.json();
+    const session = app.fixture.chat();
+    assert.match(session.instructions, /最後的更正.*原本想問的事/u);
+    assert.match(session.instructions, /無法從前文判斷.*問一句/u);
+    assert.match(session.instructions, /補充.*延續原題/u);
+    assert.match(session.instructions, /分享感受.*回應/u);
+    const dialogue = session.input.filter((part) => part.role !== 'developer').map((part) => part.content[0].text);
+    assert.deepEqual(dialogue, [...history.flatMap((turn) => [turn.question, turn.reply]), question]);
+    assert.equal(session.audio.output.voice, 'cedar');
+  }
+});
+
+test('a first question about an unnamed animal asks for one clarification while named and established animals get an answer', async () => {
+  const app = setup({ openChat: true });
+  for (const [question, history, needsClarification] of [
+    ['那隻動物吃什麼？', [], true],
+    ['牠吃什麼？', [], true],
+    ['那隻動物吃什麼？', [{ question: '你看到的是兔子嗎？', reply: '對，小兔子跑過去了。' }], false],
+    ['那隻兔子吃什麼？', [], false],
+    ['那隻動物吃什麼？我想問兔子。', [], false],
+  ]) {
+    const response = await app.request(OPEN_CHAT_PATH, { body: { question, history } });
+    assert.equal(response.status, 200);
+    await response.json();
+    const guidance = app.fixture.chat().input.at(-1).content[0].text;
+    if (needsClarification) assert.match(guidance, /你說的是哪種動物/u);
+    else assert.doesNotMatch(guidance, /你說的是哪種動物/u);
+  }
+});
+
 test('Santa recognizes the story visitor from the first turn and keeps the scene context on follow-ups', async () => {
   const app = setup({ openChat: true, replyText: '小萊姆，你跟著雪地腳印找到木屋，還自己敲了門！' });
   const question = '你還記得我怎麼找到這裡的嗎？';

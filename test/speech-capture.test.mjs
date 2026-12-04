@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { createSpeechResampler, createSpeechWindow, resampleSpeech } from '../docs/voice-recorder.js';
-import { hasContinuationEnding, hasQuestionEnding, repairStoryWords } from '../docs/voice-topic-listener.js';
+import { hasQuestionEnding, repairStoryWords, hasUsableVoiceText, speechEnding } from '../docs/voice-topic-listener.js';
 import { readOpenQuestion } from '../docs/open-chat-turn.js';
 import { RECORD_RATE, trimInitialSilence } from '../docs/wav.js';
 
@@ -26,11 +26,11 @@ test('soft speech starts after a long wait and survives a pause inside the sente
 
 test('a back-to-back question marker permits an earlier endpoint', () => {
   let questionComplete = false;
-  const window = createSpeechWindow(RECORD_RATE, 18, () => questionComplete);
+  const window = createSpeechWindow(RECORD_RATE, 18, () => questionComplete ? 'question' : 'ordinary');
   assert.equal(feed(window, .8, .018).heard, true);
   questionComplete = true;
-  assert.equal(feed(window, .56, 0).done, false);
-  assert.equal(feed(window, .12, 0).done, true);
+  assert.equal(feed(window, .88, 0).done, false);
+  assert.equal(feed(window, .08, 0).done, true);
 });
 
 test('a clear question ending can be recognized without a question particle', () => {
@@ -44,34 +44,46 @@ test('a clear question ending can be recognized without a question particle', ()
 
 test('a conversational opener leaves time to finish the actual question', () => {
   let draft = '聖誕老公公，你知道吗';
-  const window = createSpeechWindow(RECORD_RATE, 18, () => hasQuestionEnding(draft));
+  const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(draft));
   assert.equal(feed(window, .8, .018).heard, true);
   assert.equal(feed(window, .8, 0).done, false);
   draft = '聖誕老公公你知道嗎麋鹿每年都會換鹿角嗎';
   assert.equal(feed(window, .6, .018).done, false);
-  assert.equal(feed(window, .68, 0).done, true);
+  assert.equal(feed(window, .96, 0).done, true);
 });
 
 test('a lead-in or correction can continue after a longer mid-sentence pause', () => {
   for (const lead of ['我想問一下', '雪橇会飞妈不对我是想问', '聖誕老公公你知道嗎']) {
     let draft = lead;
-    const window = createSpeechWindow(RECORD_RATE, 18,
-      () => hasQuestionEnding(draft), () => hasContinuationEnding(draft));
+    const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(draft));
     assert.equal(feed(window, .8, .018).heard, true);
     assert.equal(feed(window, 1.44, 0).done, false, lead);
     draft = '麋鹿喜歡吃草';
     assert.equal(feed(window, .6, .018).done, false);
     assert.equal(feed(window, 1.08, 0).done, true);
   }
-  const unfinished = createSpeechWindow(RECORD_RATE, 18, () => false, () => hasContinuationEnding('我想問一下'));
+  const unfinished = createSpeechWindow(RECORD_RATE, 18, () => speechEnding('我想問一下'));
   assert.equal(feed(unfinished, .8, .018).heard, true);
-  assert.equal(feed(unfinished, 1.6, 0).done, false);
-  assert.equal(feed(unfinished, .08, 0).done, true);
+  assert.equal(feed(unfinished, 2.2, 0).done, false);
+  assert.equal(feed(unfinished, .12, 0).done, true);
+});
+
+test('a complete first question leaves room for a spoken self-correction', () => {
+  let draft = '雪橇會飛嗎';
+  const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(draft));
+  assert.equal(feed(window, .8, .018).heard, true);
+  assert.equal(feed(window, .88, 0).done, false);
+  draft = '雪橇會飛嗎欸不對我是說';
+  assert.equal(feed(window, .6, .018).done, false);
+  assert.equal(feed(window, 1.6, 0).done, false);
+  draft = '雪橇會飛嗎欸不對我是說麋鹿的腳印長什麼樣子';
+  assert.equal(feed(window, .6, .018).done, false);
+  assert.equal(feed(window, 1.16, 0).done, true);
 });
 
 test('clear short follow-up questions can use the quick end of speech', () => {
   for (const question of ['為什麼呢', '为什么呢', '那幾隻呢', '几只呀']) {
-    const window = createSpeechWindow(RECORD_RATE, 18, () => hasQuestionEnding(question));
+    const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(question));
     assert.equal(feed(window, .8, .018).heard, true);
     assert.equal(feed(window, .6, 0).done, false, question);
     assert.equal(feed(window, .08, 0).done, true, question);
@@ -81,6 +93,35 @@ test('clear short follow-up questions can use the quick end of speech', () => {
 test('an interrogative stem can still continue into a longer question', () => {
   for (const stem of ['為什麼', '为什么', '那幾隻', '几只']) {
     assert.equal(hasQuestionEnding(stem), false, stem);
+  }
+});
+
+test('a clear preface or a pending correction keeps listening through a two-second pause', () => {
+  for (const opening of [
+    '欸，老公公，你知道嗎？',
+    '圣诞老公公我有一个问题',
+    '但老公公我有一个问题',
+    '老公公我有一个问',
+    '嗯 爺爺我想聽一個',
+    '可以飛嗎？喂，不對，我是說',
+    '我不是問雪橇，我是想問',
+  ]) {
+    const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(opening));
+    assert.equal(feed(window, .8, .018).heard, true);
+    assert.equal(feed(window, 2.12, 0).done, false, opening);
+    assert.equal(feed(window, .5, .018).done, false, opening);
+  }
+});
+
+test('unfinished introductions and isolated hesitation sounds are eligible for a local retry', () => {
+  for (const text of ['', '嗯，啊，呃。', '恩恩', '聖誕老公公', '我有一个问题', '公公我想问一下',
+    '老公公你知道吗', '雪橇可以飛嗎？不對，我是想問']) {
+    assert.equal(hasUsableVoiceText(text), false, text);
+  }
+  for (const text of ['嗯對', '我今天有一點難過', '你好', '兔子', '我家住在北極',
+    '幾隻呢？', '可以說一個雪人的故事嗎', '我想知道雪花為什麼是白的',
+    '我不是問雪橇我是想問馴鹿冬天吃什麼']) {
+    assert.equal(hasUsableVoiceText(text), true, text);
   }
 });
 
@@ -117,6 +158,8 @@ test('local corrections cover story vocabulary without changing ordinary words o
   assert.equal(repairStoryWords('我來自鹿港'), '我來自鹿港');
   assert.equal(repairStoryWords('迷路在冬天都吃什麼'), '麋鹿在冬天都吃什麼');
   assert.equal(repairStoryWords('不对我是想问迷路鹿冬天会换毛吗'), '不对我是想问麋鹿冬天会换毛吗');
+  assert.equal(repairStoryWords('我不是问雪橇我是想问驯路冬天吃什么'), '我不是问雪橇我是想问馴鹿冬天吃什么');
+  assert.equal(repairStoryWords('雪橇上面有积份礼物'), '雪橇上面有幾份礼物');
   assert.equal(repairStoryWords('迷路的鹿冬天會換毛嗎'), '迷路的鹿冬天會換毛嗎');
   assert.equal(repairStoryWords('在雪地迷路怎麼辦'), '在雪地迷路怎麼辦');
   assert.equal(repairStoryWords('可以講迷路的故事嗎'), '可以講迷路的故事嗎');

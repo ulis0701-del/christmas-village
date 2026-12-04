@@ -25,7 +25,15 @@ const SANTA_RULES = [
   '除了小萊姆這個稱呼，不問、複述或猜測個人資料。不要求保密、保證送禮、評價乖不乖或讓訪客依賴你。',
   '碰到危險、受傷或不適合幼兒的內容，請他找信任的大人。問題聽不懂就請他換個說法。只說確定的事實，不確定就坦白說。只說回覆內容，不加旁白或連結。無需請其他模型或工具幫忙。',
 ].join('\n');
+const OPEN_CONVERSATION_RULES = [
+  SANTA_RULES,
+  '聽到「不對，我是說」等改口時，以最後的更正來回答。如果只換了一個人、動物或東西，保留原本想問的事。',
+  '用前文理解「牠」、「那個」和口語同音字。若無法從前文判斷是誰或在說什麼，只問一句具體的澄清。對方簡短補充後，延續原題。',
+  '訪客分享感受或經驗時，先簡短回應那件事，不要求改成問句。',
+].join('\n');
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
+const CLARIFY_ANIMAL = '你說的是哪種動物呀？';
+const ANIMAL_REPLY = liveMessage('developer', `訪客還沒說是哪種動物。直接開口，只說這句話「${CLARIFY_ANIMAL}」`);
 const WHY_REPLY = liveMessage('developer', '訪客在追問你前一句話。用一句短話說一個還沒說過、能解釋前一句的具體原因。不要猜測目的。若語境不清，只問一個簡短問題。');
 const ANTLER_WHY_REPLY = liveMessage('developer', '訪客追問上一句鹿角脫落的原因。補上一個還沒解釋的變化。若前面說季節影響荷爾蒙，接著解釋白天長短怎麼讓身體察覺換季。用小朋友聽得懂的短句，不猜測目的。');
 const DETAIL_REPLY = liveMessage('developer', '詳細回答時用一句完整的話，約 18 到 24 字。先說重點，再在同一句補一個具體細節。第一個句號就停。');
@@ -35,6 +43,7 @@ const detailRequest = /(?:多[說说講讲](?:[一1]?[點点句些])|[詳详][�
 const exampleRequest = /[舉举](?:[一1][個个])?例/u;
 const explanationRequest = /(?:[為为](?:何|[什甚][麼么麽])|[什甚][麼么麽]原因|怎[麼么麽][會会])/u;
 const whyFollowup = /^(?:那(?:[麼么])?|所以)?[為为爲](?:何|啥|[什甚][麼么麽])[呢呀啊嗎吗]?$/u;
+const unnamedAnimalQuestion = /^(?:[牠它](?:[們们])?|[這这那][隻只](?:[動动]物)?)(?:平常|通常)?(?:[會会]|都)?吃[什甚][麼么麽][呢呀啊嗎吗]?$/u;
 const antlerReference = /鹿角|(?:麋鹿|馴鹿|驯鹿)[^。！？.!?]{0,12}(?:的角|[換换掉]角)/u;
 const antlerShedding = /[脫脱]落|[換换]角|掉(?:下(?:[來来])?|落|了|角)?|[鬆松][開开]/u;
 const briefRequest = /(?:不用|不要|不必|不需要|[別别])\s*(?:多[說说講讲]|[詳详][細细]|[舉举](?:[一1][個个])?例)|只用一句/u;
@@ -252,16 +261,18 @@ export async function runOpenConversation({
 
     const input = recent.flatMap((turn) => [liveMessage('user', turn.question), liveMessage('assistant', turn.reply)]);
     const detailed = wantsVoiceDetail(understood);
+    const needsAnimal = !lastTurn && unnamedAnimalQuestion.test(normalizedVoiceText(understood));
     input.push(liveMessage('user', detailed ? understood.replace(detailOpener, '') : understood));
     const settings = {
-      instructions: aboutAntlers ? SANTA_RULES + '\n' + ANTLER_FACTS : SANTA_RULES,
+      instructions: aboutAntlers ? OPEN_CONVERSATION_RULES + '\n' + ANTLER_FACTS : OPEN_CONVERSATION_RULES,
       input, limit: OPEN_CHAT_REPLY_LIMIT, onTiming, signal, onVoiceCost,
-      fallback: history.length === 0 ? SALUTATION + TRY_AGAIN : TRY_AGAIN,
+      fallback: needsAnimal ? CLARIFY_ANIMAL : lastTurn ? TRY_AGAIN : SALUTATION + TRY_AGAIN,
     };
     const [connection] = connections;
     if (!onPart && !leadOnly) {
       let guidance = BEGIN_REPLY;
-      if (detailed) guidance = DETAIL_REPLY;
+      if (needsAnimal) guidance = ANIMAL_REPLY;
+      else if (detailed) guidance = DETAIL_REPLY;
       else if (askingWhy) {
         const shedding = aboutAntlers && antlerShedding.test(lastTurn.question + lastTurn.reply);
         guidance = shedding ? ANTLER_WHY_REPLY : WHY_REPLY;

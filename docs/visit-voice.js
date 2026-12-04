@@ -2,9 +2,9 @@ import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
 } from './open-chat-turn.js?v=11';
-import { recordSpeech } from './voice-recorder.js?v=11';
-import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=11';
-import { resolveReindeerHomophone } from './voice-context.js?v=2';
+import { recordSpeech } from './voice-recorder.js?v=12';
+import { createQuestionListener, createTopicListener, hasUsableVoiceText } from './voice-topic-listener.js?v=12';
+import { resolveReindeerHomophone } from './voice-context.js?v=3';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=1';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
@@ -391,8 +391,7 @@ async function listenForSpeech(context, signal, openChat) {
 
   const streaming = openChat ? {
     onSamples: listener.append,
-    questionComplete: listener.questionComplete,
-    expectsContinuation: listener.expectsContinuation,
+    speechEnding: listener.ending,
   } : undefined;
   const maxSeconds = openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined;
   try {
@@ -407,7 +406,7 @@ async function listenForSpeech(context, signal, openChat) {
       showPhase('recognizing', '正在辨識…');
       if (!openChat) return await listener.listen(recorded, recentTopics);
       const text = await listener.finish();
-      if (signal.aborted || /[\p{L}\p{Nd}]/u.test(text)) return text;
+      if (signal.aborted || hasUsableVoiceText(text)) return text;
     }
     return null;
   } finally {
