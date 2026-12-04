@@ -8,7 +8,7 @@ import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
-import { matchVoiceLevel } from './voice-level.js?v=1';
+import { matchVoiceLevel } from './voice-level.js?v=2';
 
 const body = document.body;
 const visit = document.getElementById('visit');

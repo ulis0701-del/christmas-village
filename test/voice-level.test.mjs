@@ -24,12 +24,13 @@ test('voice leveling matches quiet and loud speech without lifting silence or ex
   }
 });
 
-test('voice leveling caps peaks with one gain across channels and leaves room tone alone', () => {
+test('a short peak stays below the ceiling without pulling the rest of the voice down', () => {
   const left = new Float32Array(960).fill(0.05);
   const right = new Float32Array(left.length).fill(0.03);
   left[600] = -0.52;
   matchVoiceLevel(buffer(left, right));
-  assert.ok(Math.abs(left[600] + 0.77) < 0.001);
+  assert.ok(left[600] < -0.55 && left[600] > -0.77);
+  assert.ok(left[599] > 0.10);
   assert.ok(Math.abs(left[599] / right[599] - 5 / 3) < 0.001);
 
   const tone = new Float32Array(480).fill(0.002);
