@@ -36,8 +36,8 @@ export function liveMessage(role, text) {
 
 const noVoice = (cost, blocked = false) => ({ cost, transcript: '', audio: null, blocked });
 
-export async function speakWithLive(send, { instructions, input, onTiming, onTranscriptReady, signal }) {
-  if (signal?.aborted) return noVoice(0);
+async function connectLive(send, signal, onTiming) {
+  if (signal?.aborted) return null;
   const connectAt = performance.now();
   const controller = new AbortController();
   const connectTimer = setTimeout(() => controller.abort(), 9_000);
@@ -49,7 +49,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       headers: { Upgrade: 'websocket' }, signal: controller.signal,
     });
   } catch (error) {
-    if (signal?.aborted) return noVoice(0); // No session.start command was sent.
+    if (signal?.aborted) return null;
     throw error;
   } finally {
     clearTimeout(connectTimer);
@@ -59,9 +59,57 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
   }
   const socket = upgrade.webSocket;
   if (upgrade.status !== 101 || !socket) {
-    if (signal?.aborted) return noVoice(0);
+    if (signal?.aborted) return null;
     throw new Error('GPT-Live connection failed');
   }
+  return socket;
+}
+
+function closeUnusedSocket(socket) {
+  if (!socket || socket.readyState >= 2) return;
+  try {
+    socket.accept();
+    socket.close(1000, 'Unused voice connection');
+  } catch { /* The transport may already have closed. */ }
+}
+
+export function prepareLiveConnection(send, { signal, onTiming }) {
+  // Upgrade while input is checked. The conversation is supplied only once the socket is taken.
+  const preparation = new AbortController();
+  const lifetime = signal ? AbortSignal.any([signal, preparation.signal]) : preparation.signal;
+  const pending = connectLive(send, lifetime, onTiming).catch(() => null);
+  let taken = false;
+  let closing;
+  return {
+    async take() {
+      if (taken) return null;
+      taken = true;
+      const socket = await pending;
+      if (lifetime.aborted || socket?.readyState >= 2) {
+        closeUnusedSocket(socket);
+        return null;
+      }
+      return socket;
+    },
+    close() {
+      if (closing) return closing;
+      preparation.abort();
+      closing = pending.then((socket) => {
+        if (taken) return;
+        taken = true;
+        closeUnusedSocket(socket);
+      });
+      return closing;
+    },
+  };
+}
+
+export async function speakWithLive(send, {
+  instructions, input, onTiming, onTranscriptReady, signal, connection, shortReplyTail = true,
+}) {
+  if (signal?.aborted) return noVoice(0);
+  const socket = (await connection?.take()) ?? await connectLive(send, signal, onTiming);
+  if (!socket) return noVoice(0);
 
   return new Promise((resolve, reject) => {
     const handshakeAt = performance.now();
@@ -174,7 +222,10 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
                    offset - lastTextByte >= TRANSCRIPT_STABLE_MS * BYTES_PER_MS && SENTENCE_END.test(transcript)) {
           awaitingWords = true;
         }
-        if (closing) complete = false;
+        if (closing && complete) {
+          onTiming?.('live-audio-after-close', closingAt);
+          complete = false;
+        }
         endVoice = offset + SAMPLE_BYTES;
       }
       written += chunk.length;
@@ -205,7 +256,10 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       if (timedTranscript) lastTextEnd = endMs;
       if (SPOKEN_TEXT.test(delta)) {
         awaitingWords = false;
-        if (closing) complete = false;
+        if (closing && complete) {
+          onTiming?.('live-transcript-after-close', closingAt);
+          complete = false;
+        }
       }
       considerReview();
     }
@@ -224,7 +278,10 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       if (closing || firstVoice < 0) return;
       const quietMs = (written - endVoice) / BYTES_PER_MS;
       if (awaitingWords) {
-        if (quietMs >= OTHER_TAIL_MS) requestClose(false);
+        if (quietMs >= OTHER_TAIL_MS) {
+          onTiming?.('live-missing-words', startedAt);
+          requestClose(false);
+        }
         return;
       }
 
@@ -234,7 +291,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       const transcriptAgeMs = (written - lastTextByte) / BYTES_PER_MS;
       const stable = transcriptAgeMs >= TRANSCRIPT_STABLE_MS;
       let tailMs = punctuated ? SENTENCE_TAIL_MS : OTHER_TAIL_MS;
-      if (stable && isShortSentence()) tailMs = SHORT_TAIL_MS;
+      if (shortReplyTail && stable && isShortSentence()) tailMs = SHORT_TAIL_MS;
       if (quietMs >= tailMs && stable) requestClose(true);
     }
 

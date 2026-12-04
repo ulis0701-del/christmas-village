@@ -259,24 +259,32 @@ function readyAudio() {
   return audioContext;
 }
 
-async function say(response, signal) {
+async function decodeVoicePart(response, context, signal) {
+  if (!context || signal.aborted || !hasAudio(response)) return null;
+  try {
+    return await context.decodeAudioData(fromBase64(response.audio).buffer);
+  } catch (error) {
+    if (!signal.aborted && ['EncodingError', 'InvalidCharacterError', 'NotSupportedError'].includes(error?.name)) {
+      response.audio = null;
+    }
+    return null;
+  }
+}
+
+async function say(response, signal, prepared) {
+  const context = audioContext;
   if (response.parts) {
     const [lead, supplement] = response.parts;
-    if (!lead || !await say(lead, signal)) return false;
-    if (supplement && !signal.aborted) await say(supplement, signal);
+    if (!lead) return false;
+    const leadBuffer = decodeVoicePart(lead, context, signal);
+    const supplementBuffer = supplement && decodeVoicePart(supplement, context, signal);
+    if (!await say(lead, signal, leadBuffer)) return false;
+    if (supplement && !signal.aborted) await say(supplement, signal, supplementBuffer);
     return true;
   }
-  const context = audioContext;
-  if (context && hasAudio(response)) {
-    let buffer;
-    try {
-      buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
-    } catch (error) {
-      if (!signal.aborted && ['EncodingError', 'InvalidCharacterError', 'NotSupportedError'].includes(error?.name)) {
-        response.audio = null;
-      }
-      return false;
-    }
+  if (context && !signal.aborted) {
+    const buffer = await (prepared ?? decodeVoicePart(response, context, signal));
+    if (!buffer || signal.aborted) return false;
     try {
       if (!signal.aborted && context.state !== 'running') {
         await Promise.race([context.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 600))]);
@@ -344,11 +352,12 @@ async function readStreamReply(stream, controller) {
       const part = { reply: event.reply, audio: event.audio };
       const first = parts.length === 0;
       parts.push(part);
+      const buffer = decodeVoicePart(part, audioContext, signal);
       playback = playback.then(async (played) => {
         if (!inRoom || signal.aborted || (!first && !played)) return played;
         reply.textContent = part.reply;
         showPhase('speaking', '聖誕老公公正在說話');
-        return (await say(part, signal)) || played;
+        return (await say(part, signal, buffer)) || played;
       });
     }
   } catch (error) {

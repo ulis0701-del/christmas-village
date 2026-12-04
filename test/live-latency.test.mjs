@@ -52,9 +52,9 @@ function liveFixture(afterClose = () => {}, { holdFinalization = false } = {}) {
   return { ready, response: { status: 101, webSocket: socket }, audio, caption, finalize, state };
 }
 
-async function driveLive(drive, afterClose) {
+async function driveLive(drive, afterClose, options = {}) {
   const fixture = liveFixture(afterClose);
-  const reply = speakWithLive(async () => fixture.response, { instructions: 'test', input: [] });
+  const reply = speakWithLive(async () => fixture.response, { instructions: 'test', input: [], ...options });
   await fixture.ready;
   drive(fixture);
   for (let i = 0; fixture.state.closeAt === null && i < 15; i++) fixture.audio(100);
@@ -99,6 +99,20 @@ test('a half-second pause after punctuation leaves room for a second part of the
     audio(320, 2000);
   });
   assert.equal(result.transcript, first + second);
+  assert.ok(result.audio);
+});
+
+test('the supplement keeps verified speech across a longer pause at its last phrase', async () => {
+  const first = '那時激素會改變。';
+  const ending = '鹿角就鬆了。';
+  const { result } = await driveLive(({ audio, caption }) => {
+    audio(320, 2000);
+    caption(first);
+    audio(700);
+    audio(260, 1600);
+    caption(ending, { start_ms: 1000, end_ms: 1280 });
+  }, undefined, { shortReplyTail: false });
+  assert.equal(result.transcript, first + ending);
   assert.ok(result.audio);
 });
 

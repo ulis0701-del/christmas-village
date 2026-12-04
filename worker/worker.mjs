@@ -48,7 +48,7 @@ function validTopicTurn(body) {
     Array.isArray(body.recent) && body.recent.length <= MAX_RECENT_TOPICS && body.recent.every(isTopic);
 }
 
-function streamVoiceReply(requestSignal, headers, ctx, respond) {
+function streamVoiceReply(requestSignal, headers, ctx, respond, timings) {
   const connection = new AbortController();
   const signal = AbortSignal.any([requestSignal, connection.signal]);
   const encoder = new TextEncoder();
@@ -60,7 +60,8 @@ function streamVoiceReply(requestSignal, headers, ctx, respond) {
       };
       const work = respond(signal, (part) => send({ type: 'part', ...part })).then(({ result, error }) => {
         if (signal.aborted) return;
-        send(error ? { type: 'error', error } : { type: 'done', ...result });
+        const timing = timings.join(', ');
+        send(error ? { type: 'error', error, timing } : { type: 'done', ...result, timing });
       }).catch(() => {
         if (!signal.aborted) send({ type: 'error', error: 'turn_unavailable' });
       }).finally(() => {
@@ -188,7 +189,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
             return json({ error: reserveError }, status);
           }
 
-          if (staged) return streamVoiceReply(signal, headers, ctx, answer);
+          if (staged) return streamVoiceReply(signal, headers, ctx, answer, timings);
           const { result, error, status } = await answer(signal, undefined, wantsParts);
           if (error) return json({ error }, status);
           headers['Server-Timing'] = timings.join(', ');
