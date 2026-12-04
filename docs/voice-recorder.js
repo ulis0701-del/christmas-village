@@ -92,6 +92,16 @@ export function createSpeechWindow(rate, maxSeconds, questionComplete = () => fa
   };
 }
 
+function waitWhileActive(promise, signal) {
+  let cancel;
+  const stopped = new Promise((_, reject) => {
+    cancel = () => reject(new DOMException('Cancelled', 'AbortError'));
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+  });
+  return Promise.race([stopped, promise]).finally(() => signal.removeEventListener('abort', cancel));
+}
+
 export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS, { onSamples, questionComplete } = {}) {
   if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet || signal.aborted) {
     throw new Error('Microphone unavailable');
@@ -103,14 +113,22 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     worklet.catch(() => worklets.delete(context));
   }
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
-  });
-  const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
-  let source, recorder, mute;
+  let stream, audioTracks, source, recorder, mute;
+  const stopTracks = () => stream?.getTracks().forEach((track) => track.stop());
   try {
-    await worklet;
+    await waitWhileActive(worklet, signal);
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+    const permission = navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
+    }).then((opened) => {
+      // The permission prompt can resolve after the caller has left the room.
+      if (signal.aborted) opened.getTracks().forEach((track) => track.stop());
+      else stream = opened;
+    });
+    await waitWhileActive(permission, signal);
+    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+    audioTracks = stream.getAudioTracks().filter((track) => track.readyState === 'live');
+    if (!audioTracks.length) throw new Error('microphone_lost');
     source = context.createMediaStreamSource(stream);
     recorder = new AudioWorkletNode(context, 'santa-microphone');
     mute = context.createGain();
@@ -152,6 +170,7 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
     ended = true;
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);
+    for (const track of audioTracks) track.removeEventListener('ended', abort);
     recorder.port.onmessage = null;
     recorder.port.close();
     stopTracks();
@@ -168,7 +187,7 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   }
 
   signal.addEventListener('abort', abort, { once: true });
-  for (const track of stream.getAudioTracks()) track.addEventListener('ended', abort, { once: true });
+  for (const track of audioTracks) track.addEventListener('ended', abort, { once: true });
   recorder.port.onmessage = ({ data: block }) => {
     const { heard, done } = speech.push(block);
     if (heard && !heardSpeech) {

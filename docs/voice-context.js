@@ -1,5 +1,7 @@
 const santaAddress = /^(?:(?:[聖圣][誕诞])?老公公|[聖圣][誕诞]老人)[，,、]?/u;
-const storyIntro = /^(?:(?:我想(?:要)?|你)?(?:[請请]你?|可不可以|可以|能不能|能)?(?:再|也)?(?:[給给]我)?(?:[講讲說说]{1,2}|[聽听]{1,2}|告[訴诉]我|有[沒没]有)(?:一?[個个段則则])?)?$/u;
+const conversationalLead = /^(?:(?:[欸嗯呃]|那(?:[麼么])?)[，,、]*)+/u;
+// The recognizer can hear 講 as 降 inside an otherwise complete story request.
+const storyIntro = /^(?:(?:我想(?:要)?|你)?(?:[請请]你?|可不可以|可以|能不能|能)?(?:再|也)?(?:[給给]我)?(?:[講讲說说]{1,2}|降|[聽听]{1,2}|告[訴诉]我|有[沒没]有)(?:一?[個个段則则])?)?$/u;
 const storyEnding = /(迷路|麋鹿)的?小?故事(?:(?:好|可以)?[嗎吗]|[呢呀啊吧])?[。！？!?.…]*$/u;
 
 const reindeerName = /[麋馴驯]鹿(?!木偶|布偶|玩具|模型|[圖图]案)|鹿角/u;
@@ -16,7 +18,7 @@ const reindeerReply = /^(?:是|有|[這这那]些)?(?:[麋馴驯]鹿|鹿角)/u;
 const compact = (text) => text.replace(/\s/gu, '');
 
 function readStorySubject(question) {
-  const words = compact(question).replace(santaAddress, '');
+  const words = compact(question).replace(conversationalLead, '').replace(santaAddress, '').replace(conversationalLead, '');
   const match = storyEnding.exec(words);
   return match && storyIntro.test(words.slice(0, match.index)) ? match[1] : null;
 }
@@ -41,7 +43,8 @@ export function resolveReindeerHomophone(question, history = []) {
   if (!question.includes('迷路') || readStorySubject(question) !== '迷路') return question;
 
   // A turn can carry the animal forward, but an unrelated turn clears that context.
-  return history.reduce(talksAboutReindeer, false) ? question.replace('迷路', '麋鹿') : question;
+  if (!history.reduce(talksAboutReindeer, false)) return question;
+  return question.replace('降', '講').replace('迷路', '麋鹿');
 }
 
 export function prepareVoiceQuestion(question) {

@@ -9,6 +9,8 @@ const FRAME_MS = 100;
 const TURN_MS = 18_000;
 const FINALIZE_MS = 2_000;
 const MAX_AUDIO_BYTES = (TURN_MS + FINALIZE_MS) * BYTES_PER_MS;
+const MAX_TRANSCRIPT_LENGTH = 512;
+const MAX_EVENT_ID_LENGTH = 512;
 const QUIET_FRAME = toBase64(new Uint8Array(FRAME_MS * BYTES_PER_MS));
 const AUDIBLE_LEVEL = 260;
 const SHORT_TAIL_MS = 600;
@@ -67,6 +69,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
     let firstVoice = -1;
     let endVoice = 0;
     let transcript = '';
+    const transcriptEvents = new Map();
     let lastTextByte = 0;
     let lastTextEnd = 0;
     let timedTranscript = true;
@@ -172,19 +175,27 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       considerClose();
     }
 
-    function collectTranscript({ delta, start_ms: start, end_ms: end }) {
+    function collectTranscript({ delta, event_id: id, start_ms: start, end_ms: end }) {
       if (typeof delta !== 'string') throw new Error('Invalid GPT-Live transcript delta');
-      transcript += delta;
-      if (transcript.length > 512) {
+      if (!delta) return;
+      const startMs = Number.isSafeInteger(start) ? start : null;
+      const endMs = Number.isSafeInteger(end) ? end : null;
+      const key = typeof id === 'string' && id.length > 0 && id.length <= MAX_EVENT_ID_LENGTH ? id : null;
+      const previous = key && transcriptEvents.get(key);
+      if (previous?.delta === delta && previous.startMs === startMs && previous.endMs === endMs) return;
+      if (previous || transcript.length + delta.length > MAX_TRANSCRIPT_LENGTH) {
         complete = false;
         requestClose(false);
         return;
       }
+      // Only nonempty deltas within the transcript budget can add an ID.
+      if (key) transcriptEvents.set(key, { delta, startMs, endMs });
+      transcript += delta;
       if (!delta.trim()) return;
       lastTextByte = written;
-      timedTranscript &&= Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
-        start >= 0 && end >= start && end >= lastTextEnd;
-      if (timedTranscript) lastTextEnd = end;
+      timedTranscript &&= startMs !== null && endMs !== null &&
+        startMs >= 0 && endMs >= startMs && endMs >= lastTextEnd;
+      if (timedTranscript) lastTextEnd = endMs;
       if (SPOKEN_TEXT.test(delta)) {
         awaitingWords = false;
         if (closing) complete = false;
@@ -242,7 +253,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
             if (!signal?.aborted && (!closing || complete)) collectAudio(event.delta);
             break;
           case 'session.output_transcript.delta':
-            if (!signal?.aborted) collectTranscript(event);
+            if (!signal?.aborted && (!closing || complete)) collectTranscript(event);
             break;
           case 'session.closed':
             finish(null, collected(event.usage?.seconds, event.reason === 'content', event.reason === 'close_requested'));

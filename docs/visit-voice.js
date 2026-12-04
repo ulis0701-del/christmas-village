@@ -2,9 +2,9 @@ import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
 } from './open-chat-turn.js?v=10';
-import { recordSpeech } from './voice-recorder.js?v=9';
+import { recordSpeech } from './voice-recorder.js?v=10';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=10';
-import { resolveReindeerHomophone } from './voice-context.js?v=1';
+import { resolveReindeerHomophone } from './voice-context.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
 
@@ -42,6 +42,7 @@ const errors = {
   budget_limit: '這個試玩版的語音對話已達使用上限，還可以再聽祝福。',
   rate_limit: '老公公現在有點忙，請稍等一下再說。',
   voice_unavailable: '語音聊天暫時沒接上。等一下可以再點一次。',
+  microphone_lost: '麥克風已中斷。接好後可以再點一次。',
 };
 const initialPrompt = '點一下，看到「我在聽」再說話。';
 const choosePrompt = '還想聊，點嘴巴或選一個問題。';
@@ -244,8 +245,16 @@ function readyAudio() {
 async function say(response, signal) {
   const context = audioContext;
   if (context && hasAudio(response)) {
+    let buffer;
     try {
-      const buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
+      buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
+    } catch (error) {
+      if (!signal.aborted && ['EncodingError', 'InvalidCharacterError', 'NotSupportedError'].includes(error?.name)) {
+        response.audio = null;
+      }
+      return false;
+    }
+    try {
       if (!signal.aborted && context.state !== 'running') {
         await Promise.race([context.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 600))]);
       }
@@ -408,7 +417,8 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
       speechListener = null;
       showPhase('idle', voiceRoute === OPEN_ROUTE ? '語音辨識暫時開不起來。你可以再試一次。' : localVoiceError, true);
     } else if (phase === 'opening') {
-      showPhase('idle', voiceRoute === OPEN_ROUTE ? '請在 Safari 允許麥克風，再點一下老公公的嘴巴。' : micMessage, true);
+      const permissionNotice = voiceRoute === OPEN_ROUTE ? '請在 Safari 允許麥克風，再點一下老公公的嘴巴。' : micMessage;
+      showPhase('idle', errors[error.message] ?? permissionNotice, true);
     } else {
       showPhase('idle', errors[error.message] ?? genericError, error.message === 'bad_topic');
     }

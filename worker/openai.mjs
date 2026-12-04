@@ -75,6 +75,7 @@ async function requestJson(send, path, options) {
 }
 
 async function moderate(send, messages, signal) {
+  signal?.throwIfAborted();
   const options = jsonRequest({
     model: 'omni-moderation-latest', input: messages,
   });

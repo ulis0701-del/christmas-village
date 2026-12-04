@@ -25,6 +25,21 @@ test('simplified unpunctuated recognition can use a simplified reindeer turn', (
   assert.equal(resolveReindeerHomophone('你可以讲一个迷路的故事吗', history), '你可以讲一个麋鹿的故事吗');
 });
 
+test('natural fillers in a follow-up keep its context without changing a different subject', () => {
+  const rows = [
+    ['那你可以讲一个迷路的故事吗', '那你可以讲一个麋鹿的故事吗'],
+    ['那你可以降一个迷路的故事吗', '那你可以講一个麋鹿的故事吗'],
+    ['嗯，聖誕老公公，那你能講個迷路的小故事嗎？', '嗯，聖誕老公公，那你能講個麋鹿的小故事嗎？'],
+    ['換個話題，那你可以講一個迷路的故事嗎？', '換個話題，那你可以講一個迷路的故事嗎？'],
+    ['欸，那我在雪地迷路了怎麼辦？', '欸，那我在雪地迷路了怎麼辦？'],
+  ];
+  for (const [question, expected] of rows) {
+    assert.equal(resolveReindeerHomophone(question, [reindeerTurn]), expected);
+  }
+  assert.equal(prepareVoiceQuestion(rows[0][1]), '可以說一件麋鹿的小故事嗎？');
+  assert.equal(prepareVoiceQuestion('那你可以降一个麋鹿的故事吗'), '可以說一件麋鹿的小故事嗎？');
+});
+
 test('a reply that directly introduces the reindeer establishes the topic', () => {
   const history = [{ question: '誰拉你的雪橇？', reply: '是麋鹿幫我拉雪橇。' }];
   assert.equal(resolveReindeerHomophone('我想聽聽迷路的故事。', history), '我想聽聽麋鹿的故事。');
