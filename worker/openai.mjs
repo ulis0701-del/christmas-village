@@ -51,7 +51,10 @@ const selfCorrection = /不[對对][\s，、,。]*我(?:的意思是|是(?:[說�
 const completeQuestion = /(?:[什甚][麼么麽]|哪[裡里種种]|怎[麼么麽]|[幾几]|[會会]|[誰谁]).*[？?]$/u;
 const whyFollowup = /^(?:那(?:[麼么])?|所以)?[為为爲](?:何|啥|[什甚][麼么麽])[呢呀啊嗎吗]?$/u;
 const reindeerTracks = /[麋馴驯]鹿[^。！？.!?]{0,12}[腳脚]印/u;
-const TRACK_FACTS = '麋鹿的腳印常像雪上並排的兩小瓣。若問為什麼，可以告訴孩子「因為牠的腳尖分成兩瓣」。';
+const trackShape = /[樣样]子|形[狀状]|像[什甚][麼么麽]|怎[麼么麽]形容/u;
+// https://www.nps.gov/features/bela/arcticAnimalDiscovery/Simple/index.html
+const TRACK_SHAPE = '只形容腳印的樣子。可用「像兩片並排的小葉子」作比喻。這輪先不講原因。';
+const TRACK_WHY = '說明雪上為什麼會有兩瓣印子。牠的腳尖分成兩瓣，中間有一道小縫，踩下去會印出兩瓣。用一句短話講這個原因。如果已經提過兩瓣，就說中間的小縫。';
 const unnamedAnimalQuestion = /^(?:[牠它](?:[們们])?|[這这那][隻只](?:[動动]物)?)(?:平常|通常)?(?:[會会]|都)?吃[什甚][麼么麽][呢呀啊嗎吗]?$/u;
 const antlerReference = /鹿角|(?:麋鹿|馴鹿|驯鹿)[^。！？.!?]{0,12}(?:的角|[換换掉]角)/u;
 const antlerShedding = /[脫脱]落|[換换]角|掉(?:下(?:[來来])?|落|了|角)?|[鬆松][開开]/u;
@@ -323,8 +326,12 @@ export async function runOpenConversation({
     input.push(liveMessage('user', detailed ? understood.replace(detailOpener, '') : understood));
     const rules = [OPEN_CONVERSATION_RULES];
     if (aboutAntlers) rules.push(ANTLER_FACTS);
-    if (realtime && (reindeerTracks.test(understood) || askingWhy && reindeerTracks.test(lastTurn.question))) {
-      rules.push(TRACK_FACTS);
+    if (realtime) {
+      if (reindeerTracks.test(understood) && trackShape.test(understood) && !explanationRequest.test(understood)) {
+        rules.push(TRACK_SHAPE);
+      } else if (askingWhy && reindeerTracks.test(lastTurn.question) && trackShape.test(lastTurn.question)) {
+        rules.push(TRACK_WHY);
+      }
     }
     const settings = {
       instructions: rules.join('\n'),
