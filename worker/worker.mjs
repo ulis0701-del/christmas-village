@@ -84,6 +84,7 @@ function streamVoiceReply(requestSignal, headers, ctx, respond, timings) {
 export function createWorker({ fetchImpl = fetch } = {}) {
   return {
     async fetch(request, env, ctx) {
+      const requestAt = performance.now();
       const origin = request.headers.get('Origin');
       if (origin !== env.SITE_ORIGIN) return new Response(null, { status: 403 });
       const headers = {
@@ -164,6 +165,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
           onTiming('budget-settle', settleAt);
           if (!settled.ok) return { error: 'budget_unavailable', status: 503 };
         }
+        onTiming('worker-total', requestAt);
         if (turnSignal.aborted) return { error: 'turn_cancelled', status: 499 };
         if (!result) return { error: 'turn_unavailable', status: 503 };
         return { result };
@@ -171,9 +173,11 @@ export function createWorker({ fetchImpl = fetch } = {}) {
 
       async function handleTurn() {
         try {
+          const rateAt = performance.now();
           const { success } = await env.VOICE_RATE_LIMITER.limit({
             key: request.headers.get('CF-Connecting-IP') || 'unidentified',
           });
+          onTiming('rate-check', rateAt);
           if (signal.aborted) return cancelled();
           if (!success) return json({ error: 'rate_limit' }, 429);
           const reserveAt = performance.now();

@@ -31,6 +31,7 @@ function deferred() {
 
 function fixture(t, {
   pauseParts = [], pauseInput = false, pauseOutput, flagged, socketErrorPart, missingUsageParts = [], initial = 0,
+  replies = REPLIES,
 } = {}) {
   const book = new Map([['total', initial]]);
   let pending = Promise.resolve();
@@ -72,7 +73,7 @@ function fixture(t, {
         return;
       }
       emit({ type: 'session.output_audio.delta', delta: VOICED[index] });
-      emit({ type: 'session.output_transcript.delta', event_id: `evt_part_${index}`, delta: REPLIES[index], start_ms: 0, end_ms: 100 });
+      emit({ type: 'session.output_transcript.delta', event_id: `evt_part_${index}`, delta: replies[index], start_ms: 0, end_ms: 100 });
       for (let i = 0; i < 14; i++) emit({ type: 'session.output_audio.delta', delta: QUIET });
     }
     socket.accept = () => {};
@@ -109,11 +110,11 @@ function fixture(t, {
     if (path === '/v1/moderations') {
       const { input } = JSON.parse(options.body);
       observations.push({ moderation: input });
-      if (pauseInput && !REPLIES.includes(input.at(-1))) {
+      if (pauseInput && !replies.includes(input.at(-1))) {
         inputPending.resolve(options.signal);
         await reviewInput.promise;
         options.signal.throwIfAborted();
-      } else if (pauseOutput !== undefined && REPLIES[pauseOutput] === input.at(-1)) {
+      } else if (pauseOutput !== undefined && replies[pauseOutput] === input.at(-1)) {
         outputPending.resolve(options.signal);
         await reviewOutput.promise;
         options.signal.throwIfAborted();
@@ -221,7 +222,9 @@ test('the reader receives a reviewed first WAV while the independent Cedar suppl
   }
   app.release(1);
   assertPart(await body.next(), 1);
-  assert.equal((await body.next())?.type, 'done');
+  const done = await body.next();
+  assert.equal(done?.type, 'done');
+  assert.match(done.timing, /(?:^|, )worker-total;dur=\d+(?:,|$)/u);
   assert.equal(await body.next(), null);
   await app.finished();
   assert.deepEqual(moderation(app), [messages, [FIRST], [SECOND]]);
@@ -334,6 +337,108 @@ test('an explicit request for an example can receive a primary answer and a supp
   assert.equal(await body.next(), null);
 });
 
+test('a why question asks for a concrete change and an explicit example asks for a concrete situation', timeout, async (t) => {
+  for (const [question, guidance] of [
+    ['可以詳細說明鹿角為什麼會脫落嗎？', /造成這件事的具體變化/u],
+    ['可以舉例說明鹿角為什麼會脫落嗎？', /具體情境/u],
+  ]) {
+    const app = fixture(t);
+    await (await app.request(question)).text();
+    const user = app.sessions[1].input.filter(({ role }) => role === 'user').at(-1);
+    assert.match(user.content[0].text, guidance);
+  }
+});
+
+test('a spoken restatement with a connector and a particle is omitted but a new fact is kept', timeout, async (t) => {
+  for (const [reply, deliver] of [
+    ['因為牠們會吃地衣呀。', false],
+    ['牠們會吃地衣，雪深時也吃嫩枝。', true],
+  ]) {
+    const app = fixture(t, { replies: [FIRST, reply] });
+    const body = ndjson(await app.request(DETAIL));
+    assertPart(await body.next(), 0);
+    if (deliver) {
+      const part = await body.next();
+      assert.equal(part?.type, 'part');
+      assert.equal(part.reply, reply);
+      assertAudio(part.audio, 1);
+    }
+    assert.equal((await body.next())?.type, 'done');
+    assert.equal(await body.next(), null);
+    assert.equal(app.total(), 7_500);
+  }
+});
+
+test('a short why follow-up asks for one reason beyond the previous spoken reply', timeout, async (t) => {
+  const previous = [{ question: '雪花為什麼看起來是白色的？', reply: '光會被小冰晶散開。' }];
+  for (const history of [previous, []]) {
+    const app = fixture(t);
+    const response = await app.request('那，为什么呢？', { history });
+    isJson(response);
+    assertAudio((await response.json()).audio, 0);
+    const session = app.sessions[0];
+    const instruction = session.input.at(-1).content[0].text;
+    if (history.length) {
+      assert.match(instruction, /前一句/u);
+      assert.match(instruction, /還沒說過/u);
+      assert.ok(session.input.some((message) =>
+        message.role === 'assistant' && message.content[0].text === previous[0].reply));
+    } else {
+      assert.match(instruction, /直接說一句答案/u);
+    }
+    assert.equal(app.sessions.length, 1);
+  }
+});
+
+test('an antler question and its short why follow-up get the same fact about where the antler loosens', timeout, async (t) => {
+  const antlerQuestion = '可以詳細說明麋鹿的角為什麼會掉嗎？';
+  const history = [{ question: antlerQuestion, reply: '鹿角底部鬆開就會掉。季節變化會影響荷爾蒙。' }];
+  const ordinaryAntlerHistory = [{ question: '麋鹿的角有多大？', reply: '有些麋鹿的鹿角很寬喔。' }];
+  for (const [question, recent, expected, sessionCount, explainShedding] of [
+    [antlerQuestion, [], true, 2, false],
+    ['為什麼呢？', history, true, 1, true],
+    ['為什麼呢？', ordinaryAntlerHistory, true, 1, false],
+    ['可以詳細說明雪花為什麼是白色嗎？', history, false, 2, false],
+  ]) {
+    const app = fixture(t);
+    await (await app.request(question, { history: recent })).text();
+    assert.equal(app.sessions.length, sessionCount);
+    for (const session of app.sessions) {
+      if (expected) {
+        assert.match(session.instructions, /季節.*荷爾蒙/u);
+        assert.match(session.instructions, /鹿角.*底部.*鬆開/u);
+        assert.match(session.instructions, /白天長短/u);
+      } else {
+        assert.doesNotMatch(session.instructions, /荷爾蒙/u);
+      }
+    }
+    const guidance = app.sessions[0].input.at(-1).content[0].text;
+    if (explainShedding) assert.match(guidance, /季節.*白天長短/u);
+    else assert.doesNotMatch(guidance, /白天長短/u);
+  }
+});
+
+test('a short follow-up warms one socket while reviewing input and starts it only after approval', timeout, async (t) => {
+  const app = fixture(t, { pauseInput: true });
+  const question = '為什麼呢？';
+  const history = [{ question: PLAIN, reply: FIRST }];
+  const pending = app.request(question, { history });
+  await app.inputPending;
+  await nextTask();
+  assert.deepEqual(app.observations.filter(({ upgrade }) => upgrade !== undefined), [{ upgrade: 0 }]);
+  assert.equal(app.sessions.length, 0);
+  assert.ok(!app.observations.some(({ command }) => command));
+  app.reviewInput();
+  const response = await pending;
+  isJson(response);
+  assertAudio((await response.json()).audio, 0);
+  const reviewed = app.observations.findIndex(({ reviewed }) => reviewed?.at(-1) === question);
+  const started = app.observations.findIndex(({ start }) => start === 0);
+  assert.ok(reviewed >= 0 && started > reviewed);
+  assert.equal(app.sessions.length, 1);
+  assert.equal(app.total(), 2_500);
+});
+
 test('the two prompts use the same history and core question with a short concrete supplement', timeout, async (t) => {
   const app = fixture(t);
   const history = [{ question: '冬天的森林是什麼樣子？', reply: '有些樹披著雪喔。' }];
@@ -354,7 +459,7 @@ test('the two prompts use the same history and core question with a short concre
   assert.match(leadRequest, /一句/u);
   const supplementQuestion = conversation(supplement).at(-2)[1];
   const supplementRequest = conversation(supplement).at(-1)[1];
-  assert.match(supplementRequest, /具體原因或例子/u);
+  assert.match(supplementRequest, /具體情境/u);
   assert.equal(supplementQuestion,
     leadRequest.slice(leadRequest.indexOf(CORE_QUESTION)));
   const supplementGuidance = supplement.input.filter(({ role }) => role === 'developer')

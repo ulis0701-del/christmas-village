@@ -339,7 +339,8 @@ async function readReply(response, controller) {
 async function readStreamReply(stream, controller) {
   const { signal } = controller;
   const parts = [];
-  let playback = Promise.resolve(false);
+  const playedParts = [];
+  let playback = Promise.resolve();
   let completion;
   try {
     for await (const event of readVoiceEvents(stream)) {
@@ -353,21 +354,26 @@ async function readStreamReply(stream, controller) {
       const first = parts.length === 0;
       parts.push(part);
       const buffer = decodeVoicePart(part, audioContext, signal);
-      playback = playback.then(async (played) => {
-        if (!inRoom || signal.aborted || (!first && !played)) return played;
+      playback = playback.then(async () => {
+        if (!inRoom || signal.aborted || (!first && !playedParts.length)) return;
+        const audio = await buffer;
+        if (!audio || !inRoom || signal.aborted) return;
         reply.textContent = part.reply;
         showPhase('speaking', '聖誕老公公正在說話');
-        return (await say(part, signal, buffer)) || played;
+        if (await say(part, signal, audio)) playedParts.push(part);
       });
     }
   } catch (error) {
     if (!parts.length || signal.aborted) throw error;
   }
-  const spoken = await playback;
+  await playback;
   if (signal.aborted || !inRoom) return {};
   if (!parts.length || completion?.endSession) return { response: completion };
 
-  const response = { reply: parts.map((part) => part.reply).join(''), parts };
+  // When nothing plays, keep the full approved text for the visible fallback.
+  const spoken = playedParts.length > 0;
+  const delivered = spoken ? playedParts : parts;
+  const response = { reply: delivered.map((part) => part.reply).join(''), parts: delivered };
   lastReply = response;
   reply.textContent = response.reply;
   return { response, spoken };

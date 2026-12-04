@@ -199,7 +199,7 @@ function randomFor(seed) {
 const stages = ['reserve', 'input', 'upgrade-error', 'upgrade-late', 'startup', 'voice', 'closing',
   'output', 'settle', 'approved', 'blocked', 'unknown'];
 const earlyStages = new Map([
-  ['reserve', []], ['input', ['input']], ['upgrade-error', ['input', 'upgrade']], ['upgrade-late', ['input', 'upgrade']],
+  ['reserve', []], ['input', ['input', 'upgrade']], ['upgrade-error', ['input', 'upgrade']], ['upgrade-late', ['input', 'upgrade']],
 ]);
 
 async function exerciseTiming(stage, random) {
@@ -294,7 +294,7 @@ async function exerciseTiming(stage, random) {
   assert.equal(kinds.includes('session.input_audio.append'), withClock);
   assert.equal(kinds.filter((type) => type === 'session.close').length, early ? 0 : 1);
   assert.equal(turn.commands.some(({ type, aborted }) => aborted && type !== 'session.close'), false);
-  assert.equal(turn.transportCloses(), !early || stage === 'upgrade-late' ? 1 : 0);
+  assert.equal(turn.transportCloses(), !early || stage === 'input' || stage === 'upgrade-late' ? 1 : 0);
   const due = early ? 0 : unknownMode !== null && unknownMode !== 1 ? TURN_RESERVATION : cost;
   assert.deepEqual(turn.budget.map(({ action, amount }) => [action, amount]),
     [['reserve', TURN_RESERVATION], ['settle', due]]);

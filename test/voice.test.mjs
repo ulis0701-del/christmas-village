@@ -321,7 +321,7 @@ test('an arbitrary question and recent text context reach the same GPT-Live sess
   assert.equal(response.headers.get('Access-Control-Expose-Headers'), 'Server-Timing');
   const timing = response.headers.get('Server-Timing');
   for (const phase of ['moderate-input', 'live-connect', 'live-start', 'live-first-voice', 'live-output',
-    'live-finalize', 'moderate-output', 'budget-reserve', 'budget-settle']) {
+    'live-finalize', 'moderate-output', 'rate-check', 'budget-reserve', 'budget-settle', 'worker-total']) {
     assert.match(timing, new RegExp(`(?:^|, )${phase};dur=\\d+(?:,|$)`));
   }
   const result = await response.json();
@@ -481,7 +481,9 @@ test('free chat stops for a grown-up when the question is flagged, before genera
   assert.equal(result.endSession, true);
   assert.match(result.reply, /大人/);
   assert.equal(result.audio, null);
-  assert.deepEqual(app.fixture.calls, ['/v1/moderations']);
+  assert.deepEqual(app.fixture.calls, ['/v1/moderations', LIVE_PATH]);
+  assert.equal(app.fixture.chat(), undefined);
+  assert.equal(app.book.budget.get('total'), 0);
 });
 
 test('free chat can describe the fictional North Pole home without redacting the answer', async () => {

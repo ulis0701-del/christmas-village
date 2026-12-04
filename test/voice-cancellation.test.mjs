@@ -134,7 +134,9 @@ test('canceling while input moderation runs stops it and releases the unused res
   release.resolve();
   assert.equal((await response).status, 499);
   assert.equal(moderationAborted, true);
-  assert.deepEqual(app.calls, ['input']);
+  assert.deepEqual(app.calls, ['input', 'live']);
+  assert.deepEqual(app.messages, []);
+  assert.equal(app.socketCloses(), 1);
   assert.equal(budgetUsed(app), 0);
 });
 
@@ -190,7 +192,7 @@ test('when an abandoned session loses final usage its full reservation remains c
 
 test('failed moderation keeps audio private and settles known zero or actual usage', async () => {
   for (const [inputStatus, outputStatus, calls, cost] of [
-    [503, 200, ['input'], 0],
+    [503, 200, ['input', 'live'], 0],
     [200, 503, ['input', 'live', 'output'], 2500],
   ]) {
     const app = fixture({ inputStatus, outputStatus });
@@ -198,6 +200,8 @@ test('failed moderation keeps audio private and settles known zero or actual usa
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: 'turn_unavailable' });
     assert.deepEqual(app.calls, calls);
+    if (inputStatus !== 200) assert.deepEqual(app.messages, []);
+    assert.equal(app.socketCloses(), 1);
     assert.equal(budgetUsed(app), cost);
     assert.equal(app.book.size, 1);
   }
