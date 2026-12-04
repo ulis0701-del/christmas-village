@@ -1,6 +1,6 @@
 export const OPEN_CHAT_HISTORY_TURNS = 3;
 export const OPEN_CHAT_QUESTION_LIMIT = 144;
-export const OPEN_CHAT_REPLY_LIMIT = 56;
+export const OPEN_CHAT_REPLY_LIMIT = 96;
 export const OPEN_CHAT_BYTE_LIMIT = 4_096;
 export const OPEN_CHAT_CAPTURE_SECONDS = 18;
 

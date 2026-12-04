@@ -1,7 +1,7 @@
 import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
-} from './open-chat-turn.js?v=9';
+} from './open-chat-turn.js?v=10';
 import { recordSpeech } from './voice-recorder.js?v=9';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=10';
 import { resolveReindeerHomophone } from './voice-context.js?v=1';

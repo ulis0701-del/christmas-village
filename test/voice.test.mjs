@@ -334,16 +334,45 @@ test('an arbitrary question and recent text context reach the same GPT-Live sess
   assert.deepEqual(app.fixture.calls, ['/v1/moderations', LIVE_PATH, '/v1/moderations']);
 });
 
-test('the final voice instruction lets an explicit follow-up ask for more detail', async () => {
-  const app = setup({ openChat: true, replyText: '你從村口跟著雪地腳印走來。看到木屋後，你自己敲了門。' });
-  const answer = await app.request(OPEN_CHAT_PATH, {
-    body: { question: '請詳細說說我是怎麼找到這裡的？', history: [] },
+test('explicit elaboration uses a different voice instruction while ordinary questions stay brief', async () => {
+  for (const [question, expected] of [
+    ['請詳細說說我是怎麼找到這裡的？', /詳細.*兩句.*具體細節/u],
+    ['麋鹿冬天吃什麼？', /直接說一句.*4 到 7 字/u],
+    ['不用多說一點，告訴我麋鹿吃什麼就好。', /直接說一句.*4 到 7 字/u],
+  ]) {
+    const app = setup({ openChat: true, replyText: '雪地上有腳印。你找到木屋後，自己敲了門。' });
+    const answer = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
+    assert.equal(answer.status, 200);
+    assert.ok((await answer.json()).audio);
+    assert.match(app.fixture.chat().input.at(-1).content[0].text, expected);
+  }
+});
+
+test('a complete reviewed reply over 56 characters keeps its audio and can be used in the next turn', async () => {
+  const replyText = '你先從村口出發，看見雪地上有一串腳印。然後你跟著它走過松樹，找到了亮著暖窗的木屋。你伸手輕輕敲門，聽見我跟你說聖誕快樂。';
+  assert.ok(Array.from(replyText).length > 56);
+  const app = setup({ openChat: true, replyText });
+  const question = '多說一點我是怎麼找到木屋的嗎？';
+  const answer = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
+  const result = await answer.json();
+  assert.equal(result.reply, replyText);
+  assert.ok(result.audio);
+  const next = await app.request(OPEN_CHAT_PATH, {
+    body: { question: '窗戶為什麼在發光？', history: [{ question, reply: result.reply }] },
   });
-  assert.equal(answer.status, 200);
-  assert.ok((await answer.json()).audio);
-  const guidance = app.fixture.chat().input.at(-1).content[0].text;
-  assert.match(guidance, /詳細.*兩句.*具體細節/u);
-  assert.match(guidance, /4 到 7 字/u);
+  assert.equal(next.status, 200);
+  assert.equal(app.fixture.chat().input[1].content[0].text, replyText);
+});
+
+test('a reply over the supported limit falls back to a complete caption', async () => {
+  const replyText = '村口的聖誕樹亮了，你跟著雪地腳印走到木屋。'.repeat(5);
+  const app = setup({ openChat: true, replyText });
+  const answer = await app.request(OPEN_CHAT_PATH, {
+    body: { question: '請說一說我怎麼來這裡的。', history: [] },
+  });
+  const result = await answer.json();
+  assert.match(result.reply, /再用短短一句說一次嗎？$/u);
+  assert.equal(result.audio, null);
 });
 
 test('free chat resolves an animal-story follow-up and keeps a real lost-in-the-snow question', async () => {
