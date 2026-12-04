@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { createSpeechResampler, createSpeechWindow, resampleSpeech } from '../docs/voice-recorder.js';
-import { hasQuestionEnding, repairStoryWords } from '../docs/voice-topic-listener.js';
+import { hasContinuationEnding, hasQuestionEnding, repairStoryWords } from '../docs/voice-topic-listener.js';
 import { readOpenQuestion } from '../docs/open-chat-turn.js';
 import { RECORD_RATE, trimInitialSilence } from '../docs/wav.js';
 
@@ -52,6 +52,38 @@ test('a conversational opener leaves time to finish the actual question', () => 
   assert.equal(feed(window, .68, 0).done, true);
 });
 
+test('a lead-in or correction can continue after a longer mid-sentence pause', () => {
+  for (const lead of ['我想問一下', '雪橇会飞妈不对我是想问', '聖誕老公公你知道嗎']) {
+    let draft = lead;
+    const window = createSpeechWindow(RECORD_RATE, 18,
+      () => hasQuestionEnding(draft), () => hasContinuationEnding(draft));
+    assert.equal(feed(window, .8, .018).heard, true);
+    assert.equal(feed(window, 1.44, 0).done, false, lead);
+    draft = '麋鹿喜歡吃草';
+    assert.equal(feed(window, .6, .018).done, false);
+    assert.equal(feed(window, 1.08, 0).done, true);
+  }
+  const unfinished = createSpeechWindow(RECORD_RATE, 18, () => false, () => hasContinuationEnding('我想問一下'));
+  assert.equal(feed(unfinished, .8, .018).heard, true);
+  assert.equal(feed(unfinished, 1.6, 0).done, false);
+  assert.equal(feed(unfinished, .08, 0).done, true);
+});
+
+test('clear short follow-up questions can use the quick end of speech', () => {
+  for (const question of ['為什麼呢', '为什么呢', '那幾隻呢', '几只呀']) {
+    const window = createSpeechWindow(RECORD_RATE, 18, () => hasQuestionEnding(question));
+    assert.equal(feed(window, .8, .018).heard, true);
+    assert.equal(feed(window, .6, 0).done, false, question);
+    assert.equal(feed(window, .08, 0).done, true, question);
+  }
+});
+
+test('an interrogative stem can still continue into a longer question', () => {
+  for (const stem of ['為什麼', '为什么', '那幾隻', '几只']) {
+    assert.equal(hasQuestionEnding(stem), false, stem);
+  }
+});
+
 test('a short tap and a steady background at microphone startup do not count as speech', () => {
   const window = createSpeechWindow(RECORD_RATE, 18);
   assert.equal(feed(window, .48, .006).heard, false);
@@ -84,6 +116,8 @@ test('local corrections cover story vocabulary without changing ordinary words o
   assert.equal(repairStoryWords('聖旦老公公，小来姆的迷鹿會迷路嗎'), '聖誕老公公，小萊姆的麋鹿會迷路嗎');
   assert.equal(repairStoryWords('我來自鹿港'), '我來自鹿港');
   assert.equal(repairStoryWords('迷路在冬天都吃什麼'), '麋鹿在冬天都吃什麼');
+  assert.equal(repairStoryWords('不对我是想问迷路鹿冬天会换毛吗'), '不对我是想问麋鹿冬天会换毛吗');
+  assert.equal(repairStoryWords('迷路的鹿冬天會換毛嗎'), '迷路的鹿冬天會換毛嗎');
   assert.equal(repairStoryWords('在雪地迷路怎麼辦'), '在雪地迷路怎麼辦');
   assert.equal(repairStoryWords('可以講迷路的故事嗎'), '可以講迷路的故事嗎');
   assert.equal(readOpenQuestion(repairStoryWords('我叫小莱姆')).text, '我叫小萊姆');

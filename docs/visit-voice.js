@@ -2,8 +2,8 @@ import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
 } from './open-chat-turn.js?v=11';
-import { recordSpeech } from './voice-recorder.js?v=10';
-import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=10';
+import { recordSpeech } from './voice-recorder.js?v=11';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=11';
 import { resolveReindeerHomophone } from './voice-context.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
@@ -318,7 +318,11 @@ async function listenForSpeech(context, signal, openChat) {
   await listener.ready;
   if (signal.aborted) return null;
 
-  const streaming = openChat ? { onSamples: listener.append, questionComplete: listener.questionComplete } : undefined;
+  const streaming = openChat ? {
+    onSamples: listener.append,
+    questionComplete: listener.questionComplete,
+    expectsContinuation: listener.expectsContinuation,
+  } : undefined;
   const maxSeconds = openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
