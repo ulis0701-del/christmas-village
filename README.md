@@ -8,7 +8,7 @@
 
 > 小萊姆，聖誕快樂！你自己跟著雪地腳印找到木屋了。遇到新事情，也可以慢慢試。爺爺替你加油！
 
-第一段祝福預先用 GPT-Live-1.1 的 Cedar 聲線錄製，沿用即時聊天的台灣華語長者語氣。嘴型取自 Blender 裡聖誕老公公的原有骨架，跟著新配音調整。字幕及重播時間在 [timing.json](docs/assets/santa-live-v1/timing.json)。配音改稿時，在原始工作區用 `tools/build-online-cedar-greeting.mjs` 與新版錄音重新產生 `visit.mp4` 和 `timing.json`。
+第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。嘴型取自 Blender 裡聖誕老公公的原有骨架，跟著配音調整。開門前會預載祝福影片，影片音量和即時回覆調到接近的聽感。字幕及重播時間在 [timing.json](docs/assets/santa-live-v1/timing.json)。配音改稿時，在原始工作區用 `tools/build-online-cedar-greeting.mjs` 與新版錄音重新產生 `visit.mp4` 和 `timing.json`。
 
 ## 語音對話
 
@@ -18,16 +18,16 @@
 
 自由聊天可以問一般問題，例如「為什麼天空是藍色的？」和「那晚上為什麼會變黑？」每句說完後，瀏覽器把當句錄音交給 Cloudflare Worker，再傳給 OpenAI 的 GPT-Transcribe，並提供台灣華語和場景詞彙提示。頁面會顯示語音轉成的文字，並在傳送給回覆模型之前檢查常見的聯絡資料。若辨識有誤，等待回覆時可點「重說這句」。回覆字幕可在更多選項開啟。聊天中重聽回覆，播完會繼續聆聽。本站把前文保存在當次頁面的記憶體，伺服器長期紀錄的是預算與保留款編號。
 
-Cloudflare Worker 檢查文字後，為每輪開啟短暫的 `gpt-live-1.1` 語音工作階段，由 Cedar 聲線答覆。回覆模型收到問題文字、最近三輪對話、固定的故事背景和伺服器產生的靜音訊號。語音通過文字審核才送回瀏覽器。如果語音暫時無法播放，會顯示回答文字。自由聊天的錄音可用 `/open-chat/voice-turn` 在同一次請求接收辨識文字與回話。舊版頁面仍可使用 `/open-chat/transcribe` 和 `/open-chat/turn`。`/public-voice` 供固定話題模式使用。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Live-1.1 文件](https://developers.openai.com/api/docs/models/gpt-live-1.1)
+自由聊天的錄音透過 `/open-chat/voice-turn` 在同一次請求接收辨識文字與回話。Cloudflare Worker 在辨識期間預備 `gpt-realtime-2.1-mini` 連線。審核後只把問題文字、最近三輪對話和固定故事背景交給回覆模型，由 Cedar 用四歲孩子聽得懂的台灣華語回答。模型完成一段回話且通過文字審核後，頁面就能播放。若語音暫時無法播放，頁面會顯示回答文字。舊版文字回覆和固定話題端點仍使用 `gpt-live-1.1`。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Realtime-2.1 mini 文件](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
 
-語音聊天需要 HTTPS、AudioWorklet 和麥克風權限。祝福播放時會嘗試預載同一網站提供的約 40 MB 華語辨識器與模型，利用裝置上的句尾線索和停頓判斷何時送出。模型仍在下載時，可根據停頓完成收音並使用雲端轉錄。雲端辨識暫時無法使用時，會嘗試用已就緒的裝置辨識器。 [裝置辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
+語音聊天需要 HTTPS、AudioWorklet 和麥克風權限。進入可以聊天的房間後，頁面才載入同一網站提供的約 40 MB 華語辨識器與模型，利用裝置上的句尾線索和停頓判斷何時送出。模型仍在下載時，可根據停頓完成收音並使用雲端轉錄。雲端辨識暫時無法使用時，會嘗試用已就緒的裝置辨識器。 [裝置辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 
 ## 部署與啟用
 
 - GitHub Pages 由 `main` 的 `/docs` 發布。語音 API 位於 [Cloudflare Worker](worker/worker.mjs)，使用綁定的 SQLite Durable Object 保留應用預算。
-- `OPEN_CHAT_ENABLED` 控制成人自由對話，`OPEN_CHAT_TRANSCRIPTION_ENABLED` 控制自由對話的雲端轉錄，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
+- `OPEN_CHAT_ENABLED` 控制成人自由對話，`OPEN_CHAT_TRANSCRIPTION_ENABLED` 控制雲端轉錄，`OPEN_CHAT_REALTIME_ENABLED` 控制錄音端點的新語音回覆模型，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
 - 在 Worker 的 Secrets 增加獨立專案使用的 `OPENAI_API_KEY`。公開對話透過 Cloudflare 限制同一來源短時間內的請求量。
-- `$10 USD` 為這個應用共同支付轉錄和語音回覆的累計預算。轉錄依錄音秒數向上取整預留費用，回覆依 GPT-Live 確認的工作階段秒數結算。用量不明時保留原估，額度不足時暫停受理。 [GPT-Transcribe 費率](https://developers.openai.com/api/docs/models/gpt-transcribe) · [OpenAI API 費率](https://developers.openai.com/api/docs/pricing)
+- `$10 USD` 為這個應用共同支付轉錄和語音回覆的累計預算。轉錄依錄音秒數向上取整，Realtime 回覆依文字和音訊 token 結算，舊版 Live 回覆依確認的工作階段秒數結算。用量不明時保留原估，額度不足時暫停受理。 [GPT-Transcribe 費率](https://developers.openai.com/api/docs/models/gpt-transcribe) · [OpenAI API 費率](https://developers.openai.com/api/docs/pricing)
 
 ```sh
 node --test

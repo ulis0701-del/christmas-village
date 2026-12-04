@@ -36,7 +36,7 @@ export function liveMessage(role, text) {
 
 const noVoice = (cost, blocked = false) => ({ cost, transcript: '', audio: null, blocked });
 
-async function connectLive(send, signal, onTiming) {
+async function connectLive(send, signal, onTiming, path = '/live/sessions', timingName = 'live-connect') {
   if (signal?.aborted) return null;
   const connectAt = performance.now();
   const controller = new AbortController();
@@ -45,7 +45,7 @@ async function connectLive(send, signal, onTiming) {
   let upgrade;
   signal?.addEventListener('abort', cancelConnect, { once: true });
   try {
-    upgrade = await send('/live/sessions', {
+    upgrade = await send(path, {
       headers: { Upgrade: 'websocket' }, signal: controller.signal,
     });
   } catch (error) {
@@ -55,12 +55,12 @@ async function connectLive(send, signal, onTiming) {
     clearTimeout(connectTimer);
     // Once upgraded, the established socket needs its own close handshake.
     signal?.removeEventListener('abort', cancelConnect);
-    onTiming?.('live-connect', connectAt);
+    onTiming?.(timingName, connectAt);
   }
   const socket = upgrade.webSocket;
   if (upgrade.status !== 101 || !socket) {
     if (signal?.aborted) return null;
-    throw new Error('GPT-Live connection failed');
+    throw new Error('Voice connection failed');
   }
   return socket;
 }
@@ -73,11 +73,11 @@ function closeUnusedSocket(socket) {
   } catch { /* The transport may already have closed. */ }
 }
 
-export function prepareLiveConnection(send, { signal, onTiming }) {
+export function prepareLiveConnection(send, { signal, onTiming, path, timingName }) {
   // Upgrade while input is checked. The conversation is supplied only once the socket is taken.
   const preparation = new AbortController();
   const lifetime = signal ? AbortSignal.any([signal, preparation.signal]) : preparation.signal;
-  const pending = connectLive(send, lifetime, onTiming).catch(() => null);
+  const pending = connectLive(send, lifetime, onTiming, path, timingName).catch(() => null);
   let taken = false;
   let closing;
   return {

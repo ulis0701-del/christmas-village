@@ -11,7 +11,8 @@
     "SITE_ORIGIN": "https://ulis0701-del.github.io",
     "TOPIC_VOICE_ENABLED": "true",
     "OPEN_CHAT_ENABLED": "true",
-    "OPEN_CHAT_TRANSCRIPTION_ENABLED": "true"
+    "OPEN_CHAT_TRANSCRIPTION_ENABLED": "true",
+    "OPEN_CHAT_REALTIME_ENABLED": "true"
   },
   "ratelimits": [
     {

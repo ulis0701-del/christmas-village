@@ -13,7 +13,7 @@ const COST = 150; // 1.05 seconds, rounded up at USD $0.0045/minute.
 const TURN_ID = '0123456789abcdef'.repeat(2);
 const TEXT = '我不是說迷路，我是說麋鹿的腳印。';
 
-function fixture({ enabled = true, rateLimited = false, total = 0, provider } = {}) {
+function fixture({ enabled = true, realtime = false, rateLimited = false, total = 0, provider } = {}) {
   const entries = new Map([['total', total]]);
   let transactions = Promise.resolve();
   const ledger = new SantaBudget({ storage: { transaction(fn) {
@@ -36,6 +36,7 @@ function fixture({ enabled = true, rateLimited = false, total = 0, provider } = 
     SITE_ORIGIN: ORIGIN,
     OPEN_CHAT_ENABLED: 'true',
     OPEN_CHAT_TRANSCRIPTION_ENABLED: String(enabled),
+    OPEN_CHAT_REALTIME_ENABLED: String(realtime),
     OPENAI_API_KEY: 'nonsecret-transcription-test-key',
     VOICE_RATE_LIMITER: { async limit({ key }) {
       rates.push(key);
@@ -262,4 +263,79 @@ test('an incomplete recording asks the browser to keep listening and never start
   assert.equal((await frames.next()).value.type, 'done');
   assert.equal(starts, 0);
   assert.equal(app.total(), COST);
+});
+
+test('the faster spoken turn waits for provider completion and moderation before releasing the child-friendly Cedar reply', { timeout: 3000 }, async () => {
+  const speech = '因為牠的腳有兩瓣。';
+  const question = '為什麼呢？';
+  const previous = [{ question: '雪橇可以飛嗎？不對，我是說，麋鹿腳印長什麼樣子？', reply: '像兩個小月亮。' }];
+  const finished = Promise.withResolvers();
+  const heard = Promise.withResolvers();
+  const review = Promise.withResolvers();
+  const reviewed = Promise.withResolvers();
+  const messages = [];
+  const socket = new EventTarget();
+  socket.accept = () => {};
+  socket.close = () => {};
+  const emit = (event) => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(event) }));
+  socket.send = (raw) => {
+    const event = JSON.parse(raw);
+    messages.push(event);
+    if (event.type === 'session.update') {
+      queueMicrotask(() => emit({ type: 'session.updated', session: { ...event.session, model: 'gpt-realtime-2.1-mini' } }));
+    } else if (event.type === 'response.create') {
+      queueMicrotask(async () => {
+        emit({ type: 'response.created', response: { id: 'resp_test' } });
+        const eventIds = { response_id: 'resp_test', item_id: 'msg_test', content_index: 0 };
+        emit({ type: 'response.output_audio.delta', ...eventIds,
+          delta: toBase64(new Uint8Array(new Int16Array(2_400).fill(2_000).buffer)) });
+        emit({ type: 'response.output_audio_transcript.done', ...eventIds, transcript: speech });
+        heard.resolve();
+        await finished.promise;
+        emit({ type: 'response.done', response: {
+          id: 'resp_test', status: 'completed',
+          output: [{ id: 'msg_test', type: 'message', role: 'assistant',
+            content: [{ type: 'output_audio', transcript: speech }] }],
+          usage: { input_tokens: 400, output_tokens: 40,
+            input_token_details: { text_tokens: 400 }, output_token_details: { text_tokens: 10, audio_tokens: 30 } },
+        } });
+      });
+    }
+  };
+  const app = fixture({ realtime: true, provider: async ({ url, options }) => {
+    const route = new URL(url);
+    if (route.pathname === '/v1/audio/transcriptions') return Response.json({ text: question });
+    if (route.pathname === '/v1/realtime') {
+      assert.equal(route.searchParams.get('model'), 'gpt-realtime-2.1-mini');
+      return { status: 101, webSocket: socket };
+    }
+    assert.equal(route.pathname, '/v1/moderations');
+    const { input } = JSON.parse(options.body);
+    if (input[0] === speech) {
+      reviewed.resolve();
+      await review.promise;
+    }
+    return Response.json({ results: input.map(() => ({ flagged: false })) });
+  } });
+  const response = await app.request('voice-turn', spokenRequest(previous));
+  const frames = readVoiceEvents(response.body, { expectTranscript: true });
+  assert.deepEqual((await frames.next()).value, { type: 'transcript', text: question });
+  let delivered = false;
+  const playback = frames.next().then((value) => { delivered = true; return value; });
+  await heard.promise;
+  await reviewed.promise;
+  assert.equal(delivered, false);
+  review.resolve();
+  await Promise.resolve();
+  assert.equal(delivered, false);
+  finished.resolve();
+  assert.equal((await playback).value.reply, speech);
+  assert.equal((await frames.next()).value.type, 'done');
+  const [update, create] = messages;
+  assert.equal(update.session.audio.output.voice, 'cedar');
+  assert.equal(create.response.reasoning.effort, 'minimal');
+  assert.match(create.response.instructions, /四歲.*小朋友/u);
+  assert.deepEqual(create.response.input.map((item) => item.content[0].text),
+    ['麋鹿腳印長什麼樣子？', previous[0].reply, question]);
+  assert.equal(app.total(), COST + 864);
 });

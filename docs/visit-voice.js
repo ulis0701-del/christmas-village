@@ -8,6 +8,7 @@ import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
+import { matchVoiceLevel } from './voice-level.js?v=1';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -169,7 +170,7 @@ function getReady() {
     .then((route) => {
       if (!route) readiness = null;
       voiceRoute = route;
-      voiceNote.textContent = cloudTranscription ? '18+ · 錄音傳給 OpenAI 轉錄' :
+      voiceNote.textContent = cloudTranscription ? 'AI 語音 · 18+ · 錄音傳給 OpenAI 轉錄' :
         route === OPEN_ROUTE ? 'AI 語音 · 18+' : 'AI 語音';
       openVoiceNote.hidden = route !== OPEN_ROUTE;
       openVoiceNote.textContent = cloudTranscription ?
@@ -297,10 +298,7 @@ roomStill.addEventListener('load', showChatRoomStill);
 
 function observeRoom() {
   const state = body.dataset.visitState;
-  if (state === 'playing' || state === 'ended') void mouthMotion.prepare();
-  if (state === 'playing') void getReady().then((route) => {
-    if (body.dataset.visitState === 'playing') warmQuestionListener(route);
-  });
+  if (state === 'playing') void getReady();
   const next = state === 'ended';
   if (next === inRoom) return;
   inRoom = next;
@@ -311,6 +309,8 @@ function observeRoom() {
     clearSession();
     return;
   }
+  // Load the chat's large audio and mouth assets after the greeting has played.
+  void mouthMotion.prepare();
   showChatRoomStill();
   roomActions.append(replayGreeting, returnVillage);
   showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
@@ -352,7 +352,8 @@ function readyAudio() {
 async function decodeVoicePart(response, context, signal) {
   if (!context || signal.aborted || !hasAudio(response)) return null;
   try {
-    return await context.decodeAudioData(fromBase64(response.audio).buffer);
+    const buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
+    return signal.aborted ? null : matchVoiceLevel(buffer);
   } catch (error) {
     if (!signal.aborted && ['EncodingError', 'InvalidCharacterError', 'NotSupportedError'].includes(error?.name)) {
       response.audio = null;

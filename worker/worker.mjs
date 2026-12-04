@@ -245,14 +245,14 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         return json({ text: result.text });
       }
 
-      async function generate(turnSignal, current, { onPart, leadOnly, preparedVoice, spent = 0 } = {}) {
+      async function generate(turnSignal, current, { onPart, leadOnly, preparedVoice, spent = 0, realtime = false } = {}) {
         let cost = spent;
         let result;
         if (!turnSignal.aborted) {
           const respond = openChat ? runOpenConversation : runConversation;
           try {
             const response = await respond({
-              apiKey, ...current, fetchImpl, onTiming, signal: turnSignal, onPart, leadOnly, preparedVoice,
+              apiKey, ...current, fetchImpl, onTiming, signal: turnSignal, onPart, leadOnly, preparedVoice, realtime,
               onVoiceCost: (amount) => { cost = amount === undefined ? undefined : spent + amount; },
             });
             const { cost: replyCost, ...reply } = response;
@@ -281,8 +281,9 @@ export function createWorker({ fetchImpl = fetch } = {}) {
 
       async function answerVoiceTurn(turnSignal, output, staged) {
         if (turnSignal.aborted) return finishAnswer(turnSignal, 0);
+        const realtime = env.OPEN_CHAT_REALTIME_ENABLED === 'true';
         const pending = recognizeRecording(turnSignal);
-        const preparedVoice = prepareConversationVoice({ apiKey, fetchImpl, signal: turnSignal, onTiming });
+        const preparedVoice = prepareConversationVoice({ apiKey, fetchImpl, signal: turnSignal, onTiming, realtime });
         let cost = audioCost;
         try {
           const { text, error, status } = await pending;
@@ -294,7 +295,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
           const detailed = wantsVoiceDetail(question);
           const split = detailed && staged;
           const speaking = await generate(turnSignal, { question, history, cloudTranscript: true }, {
-            preparedVoice, onPart: split ? output.part : undefined, leadOnly: detailed && !staged, spent: audioCost,
+            preparedVoice, onPart: split ? output.part : undefined, leadOnly: detailed && !staged, spent: audioCost, realtime,
           });
           cost = speaking.cost;
           let { result } = speaking;
