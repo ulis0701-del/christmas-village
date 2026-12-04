@@ -27,6 +27,7 @@ const SANTA_RULES = [
 ].join('\n');
 const OPEN_CONVERSATION_RULES = [
   SANTA_RULES,
+  '保持慈祥的低沉音色，用自然俐落的語速直接說重點，句尾不要拉長。',
   '聽到「不對，我是說」等改口時，以最後的更正來回答。如果只換了一個人、動物或東西，保留原本想問的事。',
   '用前文理解「牠」、「那個」和口語同音字。若無法從前文判斷是誰或在說什麼，只問一句具體的澄清。對方簡短補充後，延續原題。',
   '訪客分享感受或經驗時，先簡短回應那件事，不要求改成問句。',
@@ -34,8 +35,8 @@ const OPEN_CONVERSATION_RULES = [
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
 const CLARIFY_ANIMAL = '你說的是哪種動物呀？';
 const ANIMAL_REPLY = liveMessage('developer', `訪客還沒說是哪種動物。直接開口，只說這句話「${CLARIFY_ANIMAL}」`);
-const WHY_REPLY = liveMessage('developer', '訪客在追問你前一句話。用一句短話說一個還沒說過、能解釋前一句的具體原因。不要猜測目的。若語境不清，只問一個簡短問題。');
-const ANTLER_WHY_REPLY = liveMessage('developer', '訪客追問上一句鹿角脫落的原因。補上一個還沒解釋的變化。若前面說季節影響荷爾蒙，接著解釋白天長短怎麼讓身體察覺換季。用小朋友聽得懂的短句，不猜測目的。');
+const WHY_REPLY = liveMessage('developer', '訪客在追問你前一句話。說一個還沒說過的具體原因，約 7 到 10 字。說完立刻停。省去稱呼、語助詞和第二個解釋。若語境不清，只問一個簡短問題。');
+const ANTLER_WHY_REPLY = liveMessage('developer', '訪客追問上一句鹿角脫落的原因。用約 8 到 12 字補一個還沒解釋的變化。若前面說季節影響荷爾蒙，就簡單說白天長短是換季訊號。說完就停，不猜測目的。');
 const DETAIL_REPLY = liveMessage('developer', '詳細回答時用一句完整的話，約 18 到 24 字。先說重點，再在同一句補一個具體細節。第一個句號就停。');
 const LEAD_REPLY = liveMessage('developer', '訪客已問完，現在直接回答。用一句 6 到 10 字說出最重要的答案。說完就停。');
 const FOLLOWUP_REPLY = liveMessage('developer', '訪客已問完。現在直接用一句 8 到 12 字補一個新細節。略過重點的重述，只說具體變化或情境。說完就停。');
@@ -254,8 +255,13 @@ async function speakReplyParts(send, settings, { leadInput, supplementInput, con
   }
 }
 
+export function prepareConversationVoice({ apiKey, fetchImpl = fetch, signal, onTiming }) {
+  return prepareLiveConnection(upstream(apiKey, fetchImpl), { signal, onTiming });
+}
+
 export async function runOpenConversation({
   apiKey, question, history, cloudTranscript, fetchImpl = fetch, onTiming, signal, onVoiceCost, onPart, leadOnly = false,
+  preparedVoice,
 }) {
   const send = upstream(apiKey, fetchImpl);
   const understood = prepareVoiceQuestion(cloudTranscript ? question : resolveReindeerHomophone(question, history));
@@ -268,9 +274,8 @@ export async function runOpenConversation({
   const inputAt = performance.now();
   const inputReview = moderate(send, messages, signal);
   const parts = onPart ? ['lead', 'supplement'] : [null];
-  const connections = parts.map((part) => prepareLiveConnection(send, {
-    signal, onTiming: part ? partTiming(part, onTiming) : onTiming,
-  }));
+  const connections = parts.map((part, index) => index === 0 && preparedVoice ? preparedVoice :
+    prepareLiveConnection(send, { signal, onTiming: part ? partTiming(part, onTiming) : onTiming }));
   try {
     const flagged = await inputReview;
     onTiming?.('moderate-input', inputAt);

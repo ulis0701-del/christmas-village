@@ -27,22 +27,28 @@ function hasFields(value, ...fields) {
     Object.keys(value).length === fields.length && fields.every((field) => Object.hasOwn(value, field));
 }
 
-export function readOpenTurn(body) {
-  const cloud = body?.cloudTranscript === true;
-  const fields = cloud ? ['question', 'history', 'cloudTranscript'] : ['question', 'history'];
-  if (!hasFields(body, ...fields) ||
-      !Array.isArray(body.history) || body.history.length > OPEN_CHAT_HISTORY_TURNS) {
+export function readOpenHistory(turns) {
+  if (!Array.isArray(turns) || turns.length > OPEN_CHAT_HISTORY_TURNS) {
     return { error: 'bad_question' };
   }
-  const question = readOpenQuestion(body.question);
-  if (question.error) return question;
   const history = [];
-  for (const turn of body.history) {
+  for (const turn of turns) {
     if (!hasFields(turn, 'question', 'reply')) return { error: 'bad_question' };
     const previous = readOpenQuestion(turn.question);
     const reply = readOpenQuestion(turn.reply, OPEN_CHAT_REPLY_LIMIT);
     if (previous.error || reply.error) return previous.error ? previous : reply;
     history.push({ question: previous.text, reply: reply.text });
   }
-  return { turn: { question: question.text, history, ...(cloud ? { cloudTranscript: true } : {}) } };
+  return { history };
+}
+
+export function readOpenTurn(body) {
+  const cloud = body?.cloudTranscript === true;
+  const fields = cloud ? ['question', 'history', 'cloudTranscript'] : ['question', 'history'];
+  if (!hasFields(body, ...fields)) return { error: 'bad_question' };
+  const question = readOpenQuestion(body.question);
+  if (question.error) return question;
+  const history = readOpenHistory(body.history);
+  if (history.error) return history;
+  return { turn: { question: question.text, history: history.history, ...(cloud ? { cloudTranscript: true } : {}) } };
 }

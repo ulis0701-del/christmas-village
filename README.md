@@ -18,7 +18,7 @@
 
 自由聊天可以問一般問題，例如「為什麼天空是藍色的？」和「那晚上為什麼會變黑？」每句說完後，瀏覽器把當句錄音交給 Cloudflare Worker，再傳給 OpenAI 的 GPT-Transcribe，並提供台灣華語和場景詞彙提示。頁面會顯示語音轉成的文字，並在傳送給回覆模型之前檢查常見的聯絡資料。若辨識有誤，等待回覆時可點「重說這句」。回覆字幕可在更多選項開啟。聊天中重聽回覆，播完會繼續聆聽。本站把前文保存在當次頁面的記憶體，伺服器長期紀錄的是預算與保留款編號。
 
-Cloudflare Worker 檢查文字後，為每輪開啟短暫的 `gpt-live-1.1` 語音工作階段，由 Cedar 聲線答覆。回覆模型收到問題文字、最近三輪對話、固定的故事背景和伺服器產生的靜音訊號。語音通過文字審核才送回瀏覽器。如果語音暫時無法播放，會顯示回答文字。自由聊天的錄音送往 `/open-chat/transcribe`，文字對話使用 `/open-chat/turn`。`/public-voice` 供固定話題模式使用。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Live-1.1 文件](https://developers.openai.com/api/docs/models/gpt-live-1.1)
+Cloudflare Worker 檢查文字後，為每輪開啟短暫的 `gpt-live-1.1` 語音工作階段，由 Cedar 聲線答覆。回覆模型收到問題文字、最近三輪對話、固定的故事背景和伺服器產生的靜音訊號。語音通過文字審核才送回瀏覽器。如果語音暫時無法播放，會顯示回答文字。自由聊天的錄音可用 `/open-chat/voice-turn` 在同一次請求接收辨識文字與回話。舊版頁面仍可使用 `/open-chat/transcribe` 和 `/open-chat/turn`。`/public-voice` 供固定話題模式使用。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Live-1.1 文件](https://developers.openai.com/api/docs/models/gpt-live-1.1)
 
 語音聊天需要 HTTPS、AudioWorklet 和麥克風權限。祝福播放時會嘗試預載同一網站提供的約 40 MB 華語辨識器與模型，利用裝置上的句尾線索和停頓判斷何時送出。模型仍在下載時，可根據停頓完成收音並使用雲端轉錄。雲端辨識暫時無法使用時，會嘗試用已就緒的裝置辨識器。 [裝置辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 

@@ -3,11 +3,22 @@ import test from 'node:test';
 import { createSpeechResampler, createSpeechWindow, resampleSpeech } from '../docs/voice-recorder.js';
 import { hasQuestionEnding, repairStoryWords, hasUsableVoiceText, speechEnding } from '../docs/voice-topic-listener.js';
 import { readOpenQuestion } from '../docs/open-chat-turn.js';
-import { RECORD_RATE, trimInitialSilence } from '../docs/wav.js';
+import { RECORD_RATE, trimInitialSilence, wavFromSpeech } from '../docs/wav.js';
 
 const frameSeconds = .04;
 const wave = (level) => Float32Array.from({ length: RECORD_RATE * frameSeconds },
   (_, i) => (i % 2 ? level : -level));
+
+test('the cloud WAV keeps a quiet final syllable and sends only the useful silence after it', () => {
+  const samples = new Float32Array(2 * RECORD_RATE);
+  const lastSound = RECORD_RATE + 219;
+  samples.set(wave(.04), 1_000);
+  samples[lastSound] = .0009;
+  const wav = wavFromSpeech(samples);
+  const view = new DataView(wav.buffer);
+  assert.equal(view.getUint32(40, true), 2 * (lastSound + 1 + .3 * RECORD_RATE));
+  assert.notEqual(view.getInt16(44 + 2 * lastSound, true), 0);
+});
 
 function feed(window, seconds, level) {
   let state;

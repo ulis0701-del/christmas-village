@@ -1,10 +1,10 @@
-import { OPEN_CHAT_REPLY_LIMIT } from './open-chat-turn.js?v=11';
+import { OPEN_CHAT_QUESTION_LIMIT, OPEN_CHAT_REPLY_LIMIT } from './open-chat-turn.js?v=13';
 
 export const VOICE_STREAM_TYPE = 'application/x-ndjson';
 export const VOICE_REPLY_AUDIO_LIMIT = 1_500_000;
 const LINE_LIMIT = VOICE_REPLY_AUDIO_LIMIT + 4096;
 
-export async function* readVoiceEvents(body) {
+export async function* readVoiceEvents(body, { expectTranscript = false } = {}) {
   if (!body) throw new Error('Voice response stream unavailable');
   const reader = body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -20,9 +20,19 @@ export async function* readVoiceEvents(body) {
         if (newline > LINE_LIMIT) throw new Error('Voice response stream is oversized');
         const event = JSON.parse(pending.slice(0, newline));
         pending = pending.slice(newline + 1);
-        if (event?.type === 'done' || event?.type === 'error') {
+        if (event?.type === 'error' || event?.type === 'done' && !expectTranscript) {
           yield event;
           return;
+        }
+        if (expectTranscript) {
+          if (event?.type !== 'transcript' || typeof event.text !== 'string' ||
+              Array.from(event.text).length > OPEN_CHAT_QUESTION_LIMIT) {
+            throw new Error('Voice response stream is missing the transcript');
+          }
+          expectTranscript = false;
+          yield event;
+          newline = pending.indexOf('\n');
+          continue;
         }
         if (event?.type !== 'part' || ++parts > 2 ||
             typeof event.reply !== 'string' || !event.reply.trim() ||

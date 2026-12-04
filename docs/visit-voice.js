@@ -1,11 +1,11 @@
-import { fromBase64, wavFromSpeech } from './wav.js?v=9';
+import { fromBase64, wavFromSpeech } from './wav.js?v=10';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
-} from './open-chat-turn.js?v=12';
+} from './open-chat-turn.js?v=13';
 import { recordSpeech } from './voice-recorder.js?v=13';
-import { createQuestionListener, createTopicListener, hasUsableVoiceText } from './voice-topic-listener.js?v=13';
-import { resolveReindeerHomophone } from './voice-context.js?v=3';
-import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=1';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=14';
+import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
+import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
 
@@ -62,6 +62,7 @@ const talkLabels = {
 let readiness = null;
 let voiceRoute = null;
 let cloudTranscription = false;
+let streamVoiceTurn = false;
 let budgetDepleted = false;
 let inRoom = false;
 let chatActive = false;
@@ -160,6 +161,7 @@ function getReady() {
   readiness = getStatus(OPEN_ROUTE)
     .then(async (open) => {
       cloudTranscription = open?.available === true && open.transcription === true;
+      streamVoiceTurn = cloudTranscription && open.voiceTurn === true && supportsVoiceStream();
       if (open?.available === true) return OPEN_ROUTE;
       return (await getStatus(TOPIC_ROUTE))?.available === true ? TOPIC_ROUTE : null;
     })
@@ -197,6 +199,10 @@ function voiceRequestId() {
     (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function supportsVoiceStream() {
+  return typeof ReadableStream === 'function' && 'body' in Response.prototype;
+}
+
 async function postTranscription(samples, signal) {
   if (signal.aborted) return '';
   const controller = new AbortController();
@@ -221,7 +227,7 @@ async function postTranscription(samples, signal) {
 
 async function postTurn(route, turn, signal) {
   const headers = { 'Content-Type': 'application/json', [VOICE_TURN_ID_HEADER]: voiceRequestId() };
-  if (route === OPEN_ROUTE && typeof ReadableStream === 'function' && 'body' in Response.prototype) {
+  if (route === OPEN_ROUTE && supportsVoiceStream()) {
     headers.Accept = VOICE_STREAM_TYPE;
   }
   const response = await fetch(`${api}${route}/turn`, {
@@ -234,6 +240,52 @@ async function postTurn(route, turn, signal) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? 'network');
   return data;
+}
+
+async function postVoiceTurn(samples, signal) {
+  signal.throwIfAborted();
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(cancel, 13_000);
+  let events;
+  let handedOff = false;
+  const release = () => signal.removeEventListener('abort', cancel);
+  try {
+    const body = new FormData();
+    body.set('file', new Blob([wavFromSpeech(samples)], { type: 'audio/wav' }), 'question.wav');
+    body.set('history', JSON.stringify(recentQuestions));
+    const response = await fetch(`${api}${OPEN_ROUTE}/voice-turn`, {
+      method: 'POST', signal: controller.signal, body,
+      headers: { Accept: VOICE_STREAM_TYPE, [VOICE_TURN_ID_HEADER]: voiceRequestId() },
+    });
+    if (!response.ok) {
+      const problem = await response.json();
+      throw new Error(problem.error ?? 'transcription_unavailable');
+    }
+    events = readVoiceEvents(response.body, { expectTranscript: true });
+    const first = (await events.next()).value;
+    if (first?.type !== 'transcript') throw new Error(first?.error ?? 'transcription_unavailable');
+    if (!first.text) return { text: '', cloudTranscript: true };
+    const remaining = {
+      async *[Symbol.asyncIterator]() {
+        try { yield* events; }
+        finally { release(); }
+      },
+      return() {
+        release();
+        return events.return();
+      },
+    };
+    handedOff = true;
+    return { text: first.text, cloudTranscript: true, voiceEvents: remaining };
+  } finally {
+    clearTimeout(timeout);
+    if (!handedOff) {
+      release();
+      await events?.return();
+    }
+  }
 }
 
 function showChatRoomStill() {
@@ -374,14 +426,14 @@ async function readReply(response, controller) {
   return spoken;
 }
 
-async function readStreamReply(stream, controller) {
+async function readStreamReply(events, controller) {
   const { signal } = controller;
   const parts = [];
   const playedParts = [];
   let playback = Promise.resolve();
   let completion;
   try {
-    for await (const event of readVoiceEvents(stream)) {
+    for await (const event of events) {
       if (signal.aborted || !inRoom) break;
       if (event.type === 'error') throw new Error(event.error ?? 'network');
       if (event.type === 'done') {
@@ -421,6 +473,7 @@ async function recognizeOpenSpeech(recorded, listener, useCloud, signal) {
   if (!useCloud) return listener.finish();
   const local = listener?.finish().catch(() => null);
   try {
+    if (streamVoiceTurn) return await postVoiceTurn(recorded, signal);
     return { text: await postTranscription(recorded, signal), cloudTranscript: true };
   } catch (error) {
     if (signal.aborted) return null;
@@ -440,25 +493,36 @@ async function listenForSpeech(context, signal, openChat) {
   showPhase('loading', '正在準備語音…');
   const useCloud = openChat && cloudTranscription;
   let listener;
+  let loading;
   if (useCloud) {
     warmQuestionListener(OPEN_ROUTE);
-    // A slow model download does not block the microphone or cloud recognition.
-    listener = speechListener?.prepared ? speechListener : null;
+    loading = speechListener;
   } else {
     listener = speechListener ??= openChat ? createQuestionListener() : createTopicListener();
     await listener.ready;
   }
   if (signal.aborted) return null;
 
-  const streaming = openChat ? {
-    onSamples: listener?.append,
-    speechEnding: listener?.ending ?? (() => 'continuation'),
-    keepSamples: useCloud,
-  } : undefined;
   const maxSeconds = openChat ? OPEN_CHAT_CAPTURE_SECONDS : undefined;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (loading?.prepared) listener = loading;
       listener?.reset?.();
+      const earlierSamples = [];
+      const streaming = openChat ? {
+        onSamples(samples) {
+          if (!listener && loading?.prepared) {
+            listener = loading;
+            listener.reset();
+            earlierSamples.forEach((earlier) => listener.append(earlier));
+            earlierSamples.length = 0;
+          }
+          if (listener) listener.append(samples);
+          else if (loading && loading === speechListener) earlierSamples.push(samples);
+        },
+        speechEnding: () => listener?.ending() ?? 'continuation',
+        keepSamples: useCloud,
+      } : undefined;
       showPhase('opening', '正在開啟麥克風…');
       const capture = await recordSpeech(context, signal, maxSeconds, streaming);
       if (signal.aborted) return null;
@@ -499,13 +563,17 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
       return;
     }
     const heard = chosenTopic ?? (openChat ? savedQuestion : null) ?? await listenForSpeech(context, controller.signal, openChat);
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted) {
+      await heard?.voiceEvents?.return();
+      return;
+    }
 
     let turn, acknowledged;
     if (openChat) {
       const cloudTranscript = heard?.cloudTranscript === true;
       const question = readOpenQuestion(cloudTranscript ? heard.text : heard);
       if (question.error) {
+        await heard?.voiceEvents?.return();
         showPhase('idle', errors[question.error]);
         return;
       }
@@ -529,9 +597,13 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
     }, openChat ? 72_000 : 48_000);
     let response, streamedPlayback;
     try {
-      response = await postTurn(route, turn, controller.signal);
-      if (response.voiceStream) {
-        ({ response, spoken: streamedPlayback } = await readStreamReply(response.voiceStream, controller));
+      if (heard?.voiceEvents) {
+        ({ response, spoken: streamedPlayback } = await readStreamReply(heard.voiceEvents, controller));
+      } else {
+        response = await postTurn(route, turn, controller.signal);
+        if (response.voiceStream) {
+          ({ response, spoken: streamedPlayback } = await readStreamReply(readVoiceEvents(response.voiceStream), controller));
+        }
       }
     } finally { clearTimeout(timeout); }
     if (controller.signal.aborted || !inRoom) return;

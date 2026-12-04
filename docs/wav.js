@@ -36,6 +36,12 @@ export function wavFromPcm(pcm, sampleRate) {
 }
 
 export function wavFromSpeech(samples) {
+  // Preserve quiet syllables and a short tail. The silence used to detect
+  // the endpoint need not be sent to the transcription model.
+  let lastSound = samples.length - 1;
+  while (lastSound >= 0 && Math.abs(samples[lastSound]) < .0005) lastSound--;
+  const end = Math.min(samples.length, lastSound + 1 + .3 * RECORD_RATE);
+  samples = samples.subarray(0, end);
   const pcm = new Uint8Array(samples.length * 2);
   const view = new DataView(pcm.buffer);
   for (let index = 0; index < samples.length; index++) {

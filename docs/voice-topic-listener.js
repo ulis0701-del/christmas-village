@@ -1,14 +1,6 @@
 import { heardTopic } from './voice-keywords.js?v=6';
-
-const fillers = /^[嗯恩欸誒诶呃哎唉啊喔哦唔喂]+/u;
-const connective = /^(?:但是?|那(?:[麼么])?|[對对]了)/u;
-const address = /^(?:(?:[聖圣]?[誕诞旦])?老?公公|[聖圣][誕诞]老人|[爺爷]{2})/u;
-const preface = /^(?:[請请][問问])?你(?:知道|[聽听][過过]|猜得到)[嗎吗嘛呢]?$/u;
-const questionIntro = /^我有一?[個个]?[問问](?:[題题](?:想[問问]你?)?)?$/u;
-const requestIntro = /^(?:我)?想(?:要)?(?:(?:[請请])?[問问](?:你|一下|一[個个][問问][題题])?|(?:跟你)?[說说講讲聽听](?:一下|一[個个段則则件])?)?$/u;
-const correctionEnding = /(?:不[對对]|[應应][該该][說说]|我的意思是|我是(?:想[問问]|[問问說说]))$/u;
-const shortFollowUp = /^(?:那(?:[麼么])?)?(?:[為为][什甚][麼么麽]|[幾几][隻只])[呢呀啊]$/u;
-const spokenLine = (draft) => draft.normalize('NFKC').replace(/[\p{P}\p{Z}\s]/gu, '');
+import { speechEnding } from './voice-context.js?v=4';
+export { speechEnding, hasUsableVoiceText } from './voice-context.js?v=4';
 
 export function repairStoryWords(text) {
   return text.replace(/小[莱來来]姆/gu, '小萊姆')
@@ -20,23 +12,6 @@ export function repairStoryWords(text) {
     .replace(/有[積积]份(?=[禮礼]物)/gu, '有幾份');
 }
 
-function hasPendingContinuation(line) {
-  if (!line) return false;
-  const content = line.replace(fillers, '').replace(connective, '').replace(address, '').replace(fillers, '');
-  return !content || preface.test(content) || questionIntro.test(content) ||
-    requestIntro.test(content) || correctionEnding.test(content);
-}
-
-export function speechEnding(draft) {
-  const line = spokenLine(draft);
-  if (hasPendingContinuation(line)) return 'continuation';
-  if (shortFollowUp.test(line)) return 'short';
-  if (line.length >= 5 && /(?:[嗎吗呢]|[吃喝](?:什|甚)[麼么麽]|怎[麼么麽][辦办]|哪[裡里]|[誰谁]來)$/u.test(line)) {
-    return 'question';
-  }
-  return 'ordinary';
-}
-
 export function hasQuestionEnding(draft) {
   const ending = speechEnding(draft);
   return ending === 'short' || ending === 'question';
@@ -44,10 +19,6 @@ export function hasQuestionEnding(draft) {
 
 export function hasContinuationEnding(draft) {
   return speechEnding(draft) === 'continuation';
-}
-
-export function hasUsableVoiceText(text) {
-  return typeof text === 'string' && /[\p{L}\p{Nd}]/u.test(text) && !hasContinuationEnding(text);
 }
 
 function createListener(url, loadTimeout, decodeTimeout, result, streaming = false) {

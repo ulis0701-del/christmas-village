@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { OPEN_CHAT_CAPTURE_SECONDS, VOICE_TURN_ID_HEADER } from '../docs/open-chat-turn.js';
-import { RECORD_RATE, wavFromPcm } from '../docs/wav.js';
+import { readVoiceEvents, VOICE_STREAM_TYPE } from '../docs/voice-reply-stream.js';
+import { RECORD_RATE, toBase64, wavFromPcm } from '../docs/wav.js';
 import { APPLICATION_LIMIT, SantaBudget } from '../worker/budget.mjs';
+import { TURN_RESERVATION } from '../worker/live.mjs';
 import { createWorker } from '../worker/worker.mjs';
 
 const ORIGIN = 'https://voice-test.example';
@@ -55,7 +57,8 @@ function fixture({ enabled = true, rateLimited = false, total = 0, provider } = 
     request(path = 'transcribe', { method = 'POST', body = AUDIO, headers, signal } = {}) {
       return worker.fetch(new Request('https://worker.example/open-chat/' + path, {
         method, signal,
-        headers: { Origin: ORIGIN, 'Content-Type': 'audio/wav', [VOICE_TURN_ID_HEADER]: TURN_ID, ...headers },
+        headers: { Origin: ORIGIN, ...(body instanceof FormData ? {} : { 'Content-Type': 'audio/wav' }),
+          [VOICE_TURN_ID_HEADER]: TURN_ID, ...headers },
         body: method === 'POST' ? body : undefined,
         duplex: 'half',
       }), env);
@@ -69,7 +72,8 @@ test('the enabled status advertises transcription and keeps the existing status 
   assert.equal((await inactive.request()).status, 503);
   assert.deepEqual(inactive.calls, []);
   const app = fixture();
-  assert.deepEqual(await (await app.request('status', { method: 'GET' })).json(), { available: true, transcription: true });
+  assert.deepEqual(await (await app.request('status', { method: 'GET' })).json(),
+    { available: true, transcription: true, voiceTurn: true });
 });
 
 test('uploads only one WAV to GPT-Transcribe with Taiwanese Mandarin context after reserving the shared budget', async () => {
@@ -162,5 +166,100 @@ test('an aborted provider request keeps its reserved cost and cannot return or u
   assert.equal((await pending).status, 499);
   assert.equal((await app.request()).status, 409);
   assert.equal(app.calls.length, 1);
+  assert.equal(app.total(), COST);
+});
+
+function spokenRequest(history = []) {
+  const body = new FormData();
+  body.set('file', new Blob([AUDIO], { type: 'audio/wav' }), 'question.wav');
+  body.set('history', JSON.stringify(history));
+  return { body };
+}
+
+function liveAnswer(onStart) {
+  const socket = new EventTarget();
+  const voiced = toBase64(new Uint8Array(new Int16Array(2_400).fill(1_500).buffer));
+  const silence = toBase64(new Uint8Array(4_800));
+  let started = false;
+  const emit = (event) => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(event) }));
+  socket.accept = () => {};
+  socket.close = () => {};
+  socket.send = (raw) => {
+    const event = JSON.parse(raw);
+    if (event.type === 'session.start') {
+      onStart(event.session);
+      queueMicrotask(() => emit({ type: 'session.started', session: event.session }));
+    } else if (event.type === 'session.input_audio.append' && !started) {
+      started = true;
+      queueMicrotask(() => {
+        emit({ type: 'session.output_audio.delta', delta: voiced });
+        emit({ type: 'session.output_transcript.delta', delta: '蹄子分兩半。', start_ms: 0, end_ms: 100 });
+        for (let i = 0; i < 14; i++) emit({ type: 'session.output_audio.delta', delta: silence });
+      });
+    } else if (event.type === 'session.close') {
+      queueMicrotask(() => emit({ type: 'session.closed', reason: 'close_requested', usage: { seconds: 3 } }));
+    }
+  };
+  return { status: 101, webSocket: socket };
+}
+
+test('one recording streams the GPT transcript and a reviewed Cedar reply, opening the socket during transcription without starting it early', { timeout: 3000 }, async () => {
+  const transcription = Promise.withResolvers();
+  const socketReady = Promise.withResolvers();
+  const review = Promise.withResolvers();
+  const reviewed = Promise.withResolvers();
+  const history = [{ question: '麋鹿的腳印長什麼樣子？', reply: '像兩個小月亮。' }];
+  const transcript = '那為什麼呢？';
+  const events = [];
+  const app = fixture({ provider: async ({ url, options }) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/audio/transcriptions') return transcription.promise;
+    if (path === '/v1/live/sessions') {
+      socketReady.resolve();
+      return liveAnswer((session) => events.push(session));
+    }
+    assert.equal(path, '/v1/moderations');
+    const { input } = JSON.parse(options.body);
+    if (input.at(-1) === transcript) {
+      assert.deepEqual(input, [history[0].question, history[0].reply, transcript]);
+      reviewed.resolve();
+      await review.promise;
+    }
+    return Response.json({ results: input.map(() => ({ flagged: false })) });
+  } });
+  const response = await app.request('voice-turn', spokenRequest(history));
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Type'), new RegExp(VOICE_STREAM_TYPE, 'u'));
+  await socketReady.promise;
+  assert.equal(events.length, 0);
+  const frames = readVoiceEvents(response.body, { expectTranscript: true });
+  transcription.resolve(Response.json({ text: transcript }));
+  assert.deepEqual((await frames.next()).value, { type: 'transcript', text: transcript });
+  await reviewed.promise;
+  assert.equal(events.length, 0);
+  review.resolve();
+  const part = (await frames.next()).value;
+  assert.equal(part.type, 'part');
+  assert.equal(part.reply, '蹄子分兩半。');
+  assert.ok(part.audio);
+  assert.equal((await frames.next()).value.type, 'done');
+  assert.equal((await frames.next()).done, true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].audio.output.voice, 'cedar');
+  assert.equal(app.calls.filter(({ url }) => url.endsWith('/live/sessions')).length, 1);
+  assert.deepEqual(app.charges, [['reserve', COST + 2 * TURN_RESERVATION], ['settle', COST + 2_500]]);
+});
+
+test('an incomplete recording asks the browser to keep listening and never starts speech synthesis', async () => {
+  let starts = 0;
+  const app = fixture({ provider: ({ url }) => url.endsWith('/live/sessions')
+    ? liveAnswer(() => { starts++; })
+    : Response.json({ text: '老公公，我想問一下。' }) });
+  const response = await app.request('voice-turn', spokenRequest());
+  assert.equal(response.status, 200);
+  const frames = readVoiceEvents(response.body, { expectTranscript: true });
+  assert.deepEqual((await frames.next()).value, { type: 'transcript', text: '' });
+  assert.equal((await frames.next()).value.type, 'done');
+  assert.equal(starts, 0);
   assert.equal(app.total(), COST);
 });

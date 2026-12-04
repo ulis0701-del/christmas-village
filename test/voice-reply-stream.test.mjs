@@ -62,3 +62,17 @@ test('dropping the reader after a part cancels further audio delivery', async ()
   await events.return();
   assert.equal(input.cancelled(), true);
 });
+
+test('a combined turn requires the transcript exactly once before any audio', async () => {
+  for (const frames of [
+    [part],
+    [{ type: 'transcript', text: '麋鹿吃什麼？' }, { type: 'transcript', text: '其他文字' }],
+  ]) {
+    const input = fixture();
+    for (const frame of frames) input.source.enqueue(line(frame));
+    const events = readVoiceEvents(input.body, { expectTranscript: true });
+    if (frames.length === 2) assert.equal((await events.next()).value.type, 'transcript');
+    await assert.rejects(events.next(), /Voice response stream/);
+    assert.equal(input.cancelled(), true);
+  }
+});
