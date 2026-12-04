@@ -88,6 +88,20 @@ test('a long internal pause and a late terminal delta do not cut off the neighbo
   assert.equal(Math.abs(new DataView(samples.buffer, samples.byteOffset).getInt16(44 + 1255 * PCM_PER_MS, true)), 1400);
 });
 
+test('a half-second pause after punctuation leaves room for a second part of the answer', async () => {
+  const first = '故事裡的麋鹿會飛。';
+  const second = '真的麋鹿只會奔跑。';
+  const { result } = await driveLive(({ audio, caption }) => {
+    audio(320, 2000);
+    caption(first);
+    audio(500);
+    caption(second, { start_ms: 380, end_ms: 680 });
+    audio(320, 2000);
+  });
+  assert.equal(result.transcript, first + second);
+  assert.ok(result.audio);
+});
+
 test('unpunctuated or untimed speech keeps the corresponding conservative quiet window', async () => {
   for (const [text, timestamps, expected] of [
     [REPLY.slice(0, -1), { start_ms: 100, end_ms: 350 }, 1300],
@@ -214,7 +228,27 @@ test('a stable sentence is reviewed once while the connection is still finalizin
   assert.ok(result.audio);
   assert.equal(result.cost, 2500);
   assert.ok(trial.timings.indexOf('moderate-output-prefetch') < trial.timings.indexOf('live-finalize'));
-  assert.match(trial.fixture.state.session.input.at(-1).content[0].text, /10 到 14/);
+  assert.match(trial.fixture.state.session.input.at(-1).content[0].text, /6 到 9/);
+});
+
+test('the complete sentence starts review during audio generation while playback still waits for finalization', async () => {
+  const trial = turnFixture({ holdFinalization: true });
+  await trial.fixture.ready;
+  trial.fixture.audio(320, 2200);
+  trial.fixture.caption(REPLY);
+  const duringSpeech = trial.moderation.slice();
+  assert.equal(trial.fixture.state.closeAt, null);
+  trial.fixture.audio(260, 1700);
+  for (let i = 0; trial.fixture.state.closeAt === null && i < 15; i++) trial.fixture.audio(100);
+  const releasedEarly = trial.released();
+  trial.fixture.finalize();
+  const result = await trial.turn;
+
+  assert.deepEqual(duringSpeech, [[trial.question], [REPLY]]);
+  assert.equal(releasedEarly, false);
+  assert.deepEqual(trial.moderation, duringSpeech);
+  const pcm = fromBase64(result.audio);
+  assert.equal(Math.abs(new DataView(pcm.buffer, pcm.byteOffset).getInt16(44 + 575 * PCM_PER_MS, true)), 1700);
 });
 
 test('a different final transcript is reviewed verbatim despite an approved earlier candidate', async () => {

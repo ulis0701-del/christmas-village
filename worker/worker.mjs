@@ -61,7 +61,9 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         Vary: 'Origin',
       };
       const json = (data, status = 200) => Response.json(data, { status, headers });
-      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Max-Age': '600' } });
+      }
 
       const path = new URL(request.url).pathname;
       // Older cached clients only know the retired audio or passcode flow.

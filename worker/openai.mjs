@@ -1,5 +1,6 @@
 import { TOPIC_LABELS } from '../docs/voice-topics.js';
 import { OPEN_CHAT_REPLY_LIMIT, readOpenQuestion } from '../docs/open-chat-turn.js';
+import { prepareVoiceQuestion, resolveReindeerHomophone } from '../docs/voice-context.js';
 import { liveMessage, speakWithLive } from './live.mjs';
 
 export { TURN_RESERVATION } from './live.mjs';
@@ -18,8 +19,7 @@ const SANTA_RULES = [
   '除了小萊姆這個稱呼，不問、複述或猜測個人資料。不要求保密、保證送禮、評價乖不乖或讓訪客依賴你。',
   '碰到危險、受傷或不適合幼兒的內容，請他找信任的大人。問題聽不懂就請他換個說法。只說回覆內容，不加旁白或連結。無需請其他模型或工具幫忙。',
 ].join('\n');
-const BEGIN_REPLY = liveMessage('developer', '請現在回答最後一則訪客訊息。只講一個重點，整句約 10 到 14 個中文字，說完就停。');
-const FIRST_REPLY = liveMessage('developer', '請現在回答最後一則訪客訊息。先說「小萊姆，」，只講一個重點，整句含稱呼約 10 到 14 個中文字，說完就停。');
+const BEGIN_REPLY = liveMessage('developer', '第一個詞直接接回答，省去稱呼、寒暄和感嘆。一般一句 6 到 9 字。故事說一個動作，約 12 字。說完就停。');
 
 const ADULT_REPLY = '我們先停一下，請身邊信任的大人來陪你，好嗎？';
 const SHORT_REPLY = '爺爺聽見了。你還想跟我分享什麼呢？';
@@ -89,10 +89,10 @@ function safetyReply(cost) {
   return { cost, reply: ADULT_REPLY, audio: null, endSession: true };
 }
 
-async function voiceTurn(send, { instructions, input, fallback, limit, first = false, onTiming }) {
+async function voiceTurn(send, { instructions, input, fallback, limit, onTiming }) {
   let earlyReview;
   const result = await speakWithLive(send, {
-    instructions, input: [...input, first ? FIRST_REPLY : BEGIN_REPLY], onTiming,
+    instructions, input: [...input, BEGIN_REPLY], onTiming,
     onTranscriptReady(candidate) {
       const reviewAt = performance.now();
       const verdict = moderate(send, [candidate]).then(
@@ -119,8 +119,7 @@ async function voiceTurn(send, { instructions, input, fallback, limit, first = f
   onTiming?.('moderate-output', outputAt);
   if (flagged) return safetyReply(cost);
 
-  // Only release audio that corresponds to the reviewed reply. The first-turn
-  // salutation belongs in the spoken prompt so a caption never adds unheard words.
+  // Only release audio that corresponds to the reviewed reply.
   const audio = normalizedVoiceText(transcript) === normalizedVoiceText(reply) ? result.audio : null;
   return { cost, reply, audio, endSession: false };
 }
@@ -139,18 +138,18 @@ export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch
 
 export async function runOpenConversation({ apiKey, question, history, fetchImpl = fetch, onTiming }) {
   const send = upstream(apiKey, fetchImpl);
-  const messages = [...history.flatMap((turn) => [turn.question, turn.reply]), question];
+  const understood = prepareVoiceQuestion(resolveReindeerHomophone(question, history));
+  const recent = history.map((turn) => ({ ...turn, question: prepareVoiceQuestion(turn.question) }));
+  const messages = [...recent.flatMap((turn) => [turn.question, turn.reply]), understood];
   const inputAt = performance.now();
   const flagged = await moderate(send, messages);
   onTiming?.('moderate-input', inputAt);
   if (flagged) return safetyReply(0);
 
-  const first = history.length === 0;
-  const instructions = first ? `${SANTA_RULES}\n這是第一輪，回答時自然叫一次小萊姆。` : SANTA_RULES;
-  const input = history.flatMap((turn) => [liveMessage('user', turn.question), liveMessage('assistant', turn.reply)]);
-  input.push(liveMessage('user', question));
+  const input = recent.flatMap((turn) => [liveMessage('user', turn.question), liveMessage('assistant', turn.reply)]);
+  input.push(liveMessage('user', understood));
   return voiceTurn(send, {
-    instructions, input, first, limit: OPEN_CHAT_REPLY_LIMIT, onTiming,
-    fallback: first ? SALUTATION + TRY_AGAIN : TRY_AGAIN,
+    instructions: SANTA_RULES, input, limit: OPEN_CHAT_REPLY_LIMIT, onTiming,
+    fallback: history.length === 0 ? SALUTATION + TRY_AGAIN : TRY_AGAIN,
   });
 }

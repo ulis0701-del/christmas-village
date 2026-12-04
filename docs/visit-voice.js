@@ -2,8 +2,9 @@ import { fromBase64 } from './wav.js?v=7';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, readOpenQuestion,
 } from './open-chat-turn.js?v=8';
-import { recordSpeech } from './voice-recorder.js?v=8';
-import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=8';
+import { recordSpeech } from './voice-recorder.js?v=9';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=9';
+import { resolveReindeerHomophone } from './voice-context.js?v=1';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=2';
 
@@ -353,9 +354,10 @@ async function doTurn({ topic: chosenTopic = null, automatic = false } = {}) {
         showPhase('idle', errors[question.error]);
         return;
       }
-      turn = { question: question.text, history: recentQuestions };
-      const preview = Array.from(question.text).slice(0, 44).join('');
-      acknowledged = `我聽到「${preview}${preview === question.text ? '' : '…'}」`;
+      const understood = resolveReindeerHomophone(question.text, recentQuestions);
+      turn = { question: understood, history: recentQuestions };
+      const preview = Array.from(understood).slice(0, 44).join('');
+      acknowledged = `我聽到「${preview}${preview === understood ? '' : '…'}」`;
     } else if (isTopic(heard)) {
       turn = { topic: heard, recent: recentTopics };
       acknowledged = chosenTopic ? '聖誕老公公想一想…' : `聽到「${TOPIC_LABELS[heard]}」，爺爺想一想…`;

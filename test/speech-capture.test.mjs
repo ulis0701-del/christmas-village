@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { createSpeechResampler, createSpeechWindow, resampleSpeech } from '../docs/voice-recorder.js';
-import { repairStoryWords } from '../docs/voice-topic-listener.js';
+import { hasQuestionEnding, repairStoryWords } from '../docs/voice-topic-listener.js';
 import { readOpenQuestion } from '../docs/open-chat-turn.js';
 import { RECORD_RATE, trimInitialSilence } from '../docs/wav.js';
 
@@ -28,9 +28,18 @@ test('a back-to-back question marker permits an earlier endpoint', () => {
   let questionComplete = false;
   const window = createSpeechWindow(RECORD_RATE, 18, () => questionComplete);
   assert.equal(feed(window, .8, .018).heard, true);
-  assert.equal(feed(window, .64, 0).done, false);
   questionComplete = true;
-  assert.equal(feed(window, .16, 0).done, true);
+  assert.equal(feed(window, .56, 0).done, false);
+  assert.equal(feed(window, .12, 0).done, true);
+});
+
+test('a clear question ending can be recognized without a question particle', () => {
+  for (const question of ['麋鹿在冬天都吃什么', '那牠現在在做什麼呢', '我在雪地迷路了怎麼辦']) {
+    assert.equal(hasQuestionEnding(question), true, question);
+  }
+  for (const unfinished of ['我想請問麋鹿', '我想知道，牠吃什麼的時候', '那個呢']) {
+    assert.equal(hasQuestionEnding(unfinished), false, unfinished);
+  }
 });
 
 test('a short tap and a steady background at microphone startup do not count as speech', () => {

@@ -58,6 +58,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
     let lastTextEnd = 0;
     let timedTranscript = true;
     let awaitingWords = false;
+    let reviewStarted = false;
     let startedAt;
     let closingAt;
     let closing = false;
@@ -98,7 +99,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       socket.send(JSON.stringify(event));
     }
 
-    function requestClose(hasCompleteReply, reviewEarly = false) {
+    function requestClose(hasCompleteReply) {
       if (closing || ended) return;
       closing = true;
       complete = hasCompleteReply;
@@ -107,7 +108,6 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       closingAt = performance.now();
       if (startedAt !== undefined) onTiming?.('live-output', startedAt);
       closeTimer = setTimeout(() => finish(null, collected()), FINALIZE_MS);
-      if (reviewEarly) onTranscriptReady?.(transcript);
       try { sendEvent({ type: 'session.close' }); } catch { finish(null, collected()); }
     }
 
@@ -140,6 +140,7 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
         endVoice = offset + SAMPLE_BYTES;
       }
       written += chunk.length;
+      considerReview();
       considerClose();
     }
 
@@ -160,6 +161,17 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
         awaitingWords = false;
         if (closing) complete = false;
       }
+      considerReview();
+    }
+
+    function isShortSentence() {
+      return timedTranscript && ONE_SENTENCE.test(transcript) && SPOKEN_TEXT.test(transcript);
+    }
+
+    function considerReview() {
+      if (!onTranscriptReady || reviewStarted || firstVoice < 0 || closing || !isShortSentence()) return;
+      reviewStarted = true;
+      onTranscriptReady(transcript);
     }
 
     function considerClose() {
@@ -173,12 +185,11 @@ export async function speakWithLive(send, { instructions, input, onTiming, onTra
       // Primary WebSocket PCM has no session timestamps or done event. Establish
       // silence in the audio stream and caption stability on the received PCM clock.
       const punctuated = SENTENCE_END.test(transcript);
-      const stable = written - lastTextByte >= TRANSCRIPT_STABLE_MS * BYTES_PER_MS;
-      const stableSentence = punctuated && timedTranscript && stable &&
-        ONE_SENTENCE.test(transcript) && SPOKEN_TEXT.test(transcript);
+      const transcriptAgeMs = (written - lastTextByte) / BYTES_PER_MS;
+      const stable = transcriptAgeMs >= TRANSCRIPT_STABLE_MS;
       let tailMs = punctuated ? SENTENCE_TAIL_MS : OTHER_TAIL_MS;
-      if (stableSentence) tailMs = SHORT_TAIL_MS;
-      if (quietMs >= tailMs && stable) requestClose(true, stableSentence);
+      if (stable && isShortSentence()) tailMs = SHORT_TAIL_MS;
+      if (quietMs >= tailMs && stable) requestClose(true);
     }
 
     socket.addEventListener('message', ({ data }) => {

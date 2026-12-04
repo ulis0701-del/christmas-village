@@ -2,8 +2,8 @@ import { MAX_RECORD_SECONDS, RECORD_RATE, trimInitialSilence } from './wav.js?v=
 
 const worklets = new WeakMap();
 const INITIAL_WAIT_SECONDS = 7;
-const END_PAUSE_SECONDS = 1.12;
-const QUESTION_PAUSE_SECONDS = .76;
+const END_PAUSE_SECONDS = 1.08;
+const QUESTION_PAUSE_SECONDS = .64;
 const LEAD_IN_SECONDS = .64;
 const STREAM_BATCH_SECONDS = .12;
 

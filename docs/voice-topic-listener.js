@@ -7,6 +7,11 @@ export function repairStoryWords(text) {
     .replace(/迷路(?=[們们]|的鹿角|[會会]拉雪橇|在[冬夏](?:天|季)(?:都|通常)?吃)/gu, '麋鹿');
 }
 
+export function hasQuestionEnding(draft) {
+  const line = draft.trim().replace(/[。？！!?]+$/u, '');
+  return line.length >= 5 && /(?:[嗎吗呢]|[吃喝](?:什|甚)[麼么麽]|怎[麼么麽][辦办]|哪[裡里]|[誰谁]來)$/u.test(line);
+}
+
 function createListener(url, loadTimeout, decodeTimeout, result, streaming = false) {
   const worker = new Worker(url, { type: 'module' });
   let pending = null;
@@ -61,7 +66,7 @@ function createListener(url, loadTimeout, decodeTimeout, result, streaming = fal
   return {
     ...listener,
     append(samples) { send({ type: 'append', samples, utterance }, [samples.buffer]); },
-    questionComplete() { return /[嗎吗呢][。？！!?]*$/u.test(draft); },
+    questionComplete() { return hasQuestionEnding(draft); },
     async finish() { return result(await request({ type: 'finish' }, decodeTimeout)); },
     reset() {
       draft = '';

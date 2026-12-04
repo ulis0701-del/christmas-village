@@ -334,6 +334,20 @@ test('an arbitrary question and recent text context reach the same GPT-Live sess
   assert.deepEqual(app.fixture.calls, ['/v1/moderations', LIVE_PATH, '/v1/moderations']);
 });
 
+test('free chat resolves an animal-story follow-up and keeps a real lost-in-the-snow question', async () => {
+  const history = [{ question: '麋鹿冬天吃什麼？', reply: '牠們愛吃地衣。' }];
+  for (const [question, expected] of [
+    ['你可以讲一个迷路的故事吗', '可以說一件麋鹿的小故事嗎？'],
+    ['如果我在雪地迷路怎麼辦？', '如果我在雪地迷路怎麼辦？'],
+  ]) {
+    const app = setup({ openChat: true });
+    const response = await app.request(OPEN_CHAT_PATH, { body: { question, history } });
+    assert.equal(response.status, 200);
+    assert.equal(app.fixture.chat().input.at(-2).content[0].text, expected);
+    assert.deepEqual(app.fixture.calls, ['/v1/moderations', LIVE_PATH, '/v1/moderations']);
+  }
+});
+
 test('Santa recognizes the story visitor from the first turn and keeps the scene context on follow-ups', async () => {
   const app = setup({ openChat: true, replyText: '小萊姆，你跟著雪地腳印找到木屋，還自己敲了門！' });
   const question = '你還記得我怎麼找到這裡的嗎？';
