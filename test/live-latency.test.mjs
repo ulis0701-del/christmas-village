@@ -181,7 +181,7 @@ test('first turn plays the reviewed words when Cedar leaves out the requested na
   assert.deepEqual(moderation, [[question], [REPLY]]);
   assert.equal(result.reply, REPLY);
   assert.ok(result.audio);
-  assert.match(fixture.state.session.instructions, /8\s*(?:到|至)\s*18/);
+  assert.match(fixture.state.session.instructions, /4 到 7 字/);
   assert.match(fixture.state.session.instructions, /小萊姆/);
 });
 
@@ -228,7 +228,7 @@ test('a stable sentence is reviewed once while the connection is still finalizin
   assert.ok(result.audio);
   assert.equal(result.cost, 2500);
   assert.ok(trial.timings.indexOf('moderate-output-prefetch') < trial.timings.indexOf('live-finalize'));
-  assert.match(trial.fixture.state.session.input.at(-1).content[0].text, /6 到 9/);
+  assert.match(trial.fixture.state.session.input.at(-1).content[0].text, /4 到 7 字/);
 });
 
 test('the complete sentence starts review during audio generation while playback still waits for finalization', async () => {
