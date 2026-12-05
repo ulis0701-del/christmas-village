@@ -7,7 +7,7 @@ import { createQuestionListener, createTopicListener } from './voice-topic-liste
 import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
-import { createMouthAnimator } from './santa-mouth.js?v=2';
+import { createMouthAnimator } from './santa-mouth.js?v=3';
 import { matchVoiceLevel } from './voice-level.js?v=2';
 
 const body = document.body;

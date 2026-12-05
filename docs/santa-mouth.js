@@ -1,7 +1,6 @@
 const POSES = 4;
 const TRACK_RATE = 50;
 const DISPLAY_INTERVAL = 31;
-const MASK_URL = new URL('./assets/santa-mouth-v1/frame.json', import.meta.url);
 const clamp = (value) => Math.max(0, Math.min(1, value));
 
 // An audio envelope drives the jaw. The relative band energy adds a round or spread shape.
@@ -80,7 +79,9 @@ export function mouthAt(track, time, output = new Float32Array(POSES)) {
 }
 
 async function loadPaint(canvas) {
-  const response = await fetch(MASK_URL);
+  const portrait = document.body.dataset.visitPortrait ?? 'santa-mouth-v1';
+  const geometry = new URL(`./assets/${portrait}/frame.json`, import.meta.url);
+  const response = await fetch(geometry);
   if (!response.ok) throw new Error('Mouth atlas geometry unavailable');
   const { stage, rect } = await response.json();
   const [stageWidth, stageHeight] = stage;
@@ -94,7 +95,7 @@ async function loadPaint(canvas) {
     image.onload = resolve;
     image.onerror = reject;
   });
-  image.src = new URL('./poses.webp', MASK_URL);
+  image.src = new URL('./poses.webp', geometry);
   await loaded;
   if (image.naturalWidth !== width * POSES || image.naturalHeight !== height) {
     throw new Error('Invalid mouth poses');
