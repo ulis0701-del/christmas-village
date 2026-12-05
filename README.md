@@ -8,7 +8,9 @@
 
 > 小萊姆，聖誕快樂！你自己跟著雪地腳印找到木屋了。遇到新事情，也可以慢慢試。爺爺替你加油！
 
-第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。嘴型取自 Blender 裡聖誕老公公的原有骨架，跟著配音調整。開門前會預載祝福影片，影片音量和即時回覆調到接近的聽感。字幕及重播時間在 [timing.json](docs/assets/santa-live-v1/timing.json)。配音改稿時，在原始工作區用 `tools/build-online-cedar-greeting.mjs` 與新版錄音重新產生 `visit.mp4` 和 `timing.json`。
+第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先抬眼和揮手，接著配合祝福的節奏眨眼、點頭，嘴型由 Blender 骨架跟著配音調整。開門前會預載影片。字幕及重播時間記在這一版的 [timing.json](docs/assets/santa-live-v2/timing.json)。
+
+在原始工作區用 `tools/build-online-animated-greeting.mjs` 從 Cedar 影片準備嘴型，透過 `art/visit3d/animate_santa_cedar_greeting.py` 渲染 Blender 動作，再用同一支組片工具輸出新版影片。需要改稿時，先用 `tools/build-online-cedar-greeting.mjs` 與新版錄音更新配音來源。
 
 ## 語音對話
 
