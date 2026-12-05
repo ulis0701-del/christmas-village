@@ -8,9 +8,11 @@
 
 > 小萊姆，聖誕快樂！你自己跟著雪地腳印找到木屋了。遇到新事情，也可以慢慢試。爺爺替你加油！
 
-第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先看向來訪的人，再抬手揮手，另一手自然垂在衣擺旁。揮手、眼皮、嘴型和點頭都以 Blender 逐格渲染。「找到木屋了」這句的兩處停頓已縮短，嘴型和字幕同步調整。開門前會預載影片。字幕與重播時間可在這版的時間資料中查看。[timing.json](docs/assets/santa-live-v5/timing.json)
+第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先看向來訪的人，再抬手揮手，另一手自然垂在衣擺旁。揮手、眼皮、嘴型和點頭都以 Blender 逐格渲染。「找到木屋了」這句的兩處停頓已縮短，嘴型和字幕同步調整。開門前會預載影片。字幕與重播時間可在這版的時間資料中查看。[timing.json](docs/assets/santa-live-v6/timing.json)
 
 在原始工作區用 `tools/build-online-animated-greeting.mjs` 從 Cedar 影片準備嘴型，透過 `art/visit3d/animate_santa_cedar_greeting.py` 渲染 Blender 動作，再用同一支組片工具輸出新版影片。需要改稿時，先用 `tools/build-online-cedar-greeting.mjs` 與新版錄音更新配音來源。
+
+雙手的指根依人物模型重新對位。調整招手後，可用 Blender 執行 `art/visit3d/verify_santa_hand_bind.py`，檢查十根手指能否各自彎曲，以及從遊戲鏡頭能否看清兩隻小指與無名指之間的空隙。
 
 ## 語音對話
 
