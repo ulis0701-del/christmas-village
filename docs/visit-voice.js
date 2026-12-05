@@ -2,7 +2,7 @@ import { fromBase64, wavFromSpeech } from './wav.js?v=10';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
 } from './open-chat-turn.js?v=13';
-import { recordSpeech } from './voice-recorder.js?v=17';
+import { recordSpeech } from './voice-recorder.js?v=18';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=14';
 import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
@@ -536,6 +536,7 @@ async function listenForSpeech(context, signal, openChat) {
         },
         speechEnding: () => listener?.ending() ?? 'ordinary',
         keepSamples: useCloud,
+        allowOpeningPause: recentQuestions.length === 0,
       } : undefined;
       showPhase('opening', '正在開啟麥克風…');
       const capture = await recordSpeech(context, signal, maxSeconds, streaming);

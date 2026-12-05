@@ -92,6 +92,18 @@ test('a complete first question leaves room for a spoken self-correction', () =>
   assert.equal(feed(window, 1.16, 0).done, true);
 });
 
+test('the first short clause stays in the same recording when the speaker pauses and then corrects it', () => {
+  let draft = '雪橇可以飛嗎';
+  const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(draft), { allowOpeningPause: true });
+  assert.equal(feed(window, 1.3, .025).heard, true);
+  assert.equal(feed(window, 1.16, 0).done, false);
+  draft = '雪橇可以飛嗎欸不對我是說';
+  assert.equal(feed(window, .8, .025).done, false);
+  draft += '麋鹿的腳印長什麼樣子';
+  assert.equal(feed(window, 2.2, .025).done, false);
+  assert.equal(feed(window, 1.04, 0).done, true);
+});
+
 test('clear short follow-up questions can use the quick end of speech', () => {
   for (const question of ['為什麼呢', '为什么呢', '那幾隻呢', '几只呀']) {
     const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(question));

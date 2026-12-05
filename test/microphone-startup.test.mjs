@@ -68,7 +68,7 @@ test('a cold microphone waits through empty startup frames and keeps the soft fi
   push(5, 0);
   await setImmediate();
   assert.equal(ready, false);
-  push(4, .0012);
+  push(22, .0012);
   const capture = await opening;
 
   push(9, .0018);
@@ -82,6 +82,30 @@ test('a cold microphone waits through empty startup frames and keeps the soft fi
   // The cloud recording retains a tail for quiet syllables without sending the full pause.
   assert.ok(samples.length < 1.54 * RECORD_RATE);
   assert.ok(samples.some((sample) => Math.abs(sample) > .0015 && Math.abs(sample) < .0017));
+  assert.equal(device.stops(), 1);
+});
+
+test('the microphone gain ramp cannot submit audio before the first real utterance', async (t) => {
+  const device = setup(t);
+  const push = connectInput(t, device);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const opening = recordSpeech(device.context, controller.signal, 6, { keepSamples: true });
+  await setImmediate();
+  for (const level of [0, .0003, .016, .026, .011, .0072, .0059, .006]) push(5, level);
+  const capture = await opening;
+  let earlyUpload = false;
+  void capture.result.then(() => { earlyUpload = true; });
+  push(20, .006);
+  await setImmediate();
+  assert.equal(earlyUpload, false);
+
+  push(9, .0075);
+  push(17, .055);
+  push(30, .006);
+  const samples = await capture.result;
+  assert.ok(samples.some((sample) => Math.abs(sample) > .0074 && Math.abs(sample) < .0076));
+  assert.ok(samples.some((sample) => Math.abs(sample) > .05));
   assert.equal(device.stops(), 1);
 });
 

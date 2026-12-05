@@ -1,10 +1,13 @@
 import { MAX_RECORD_SECONDS, RECORD_RATE } from './wav.js?v=8';
 
 const worklets = new WeakMap();
-const MICROPHONE_READY_TIMEOUT_MS = 1_500;
+const MICROPHONE_READY_TIMEOUT_MS = 2_200;
+const MIN_INPUT_LEVEL = .0002;
 const INITIAL_WAIT_SECONDS = 7;
 const END_PAUSE_SECONDS = { short: .52, question: .92, ordinary: .98, continuation: 2.3 };
+const OPENING_PAUSE_SECONDS = 1.28;
 const LEAD_IN_SECONDS = .88;
+const STARTUP_LEAD_IN_SECONDS = .22;
 const CLOUD_TAIL_SECONDS = .3;
 const STREAM_BATCH_SECONDS = .12;
 
@@ -44,42 +47,62 @@ export function resampleSpeech(blocks, inputRate, maxSeconds = MAX_RECORD_SECOND
   return createSpeechResampler(inputRate)(blocks).subarray(0, RECORD_RATE * maxSeconds);
 }
 
-export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordinary') {
+function inputLevel(block) {
+  let sum = 0;
+  let squares = 0;
+  for (const sample of block) {
+    sum += sample;
+    squares += sample * sample;
+  }
+  return Math.sqrt(Math.max(0, squares / block.length - (sum / block.length) ** 2));
+}
+
+function warmMicrophone(rate) {
+  let frames = 0;
+  let firstSignal;
+  const recent = [];
+  return (block) => {
+    const level = inputLevel(block);
+    if (level >= MIN_INPUT_LEVEL) firstSignal ??= frames;
+    frames += block.length;
+    recent.push({ frame: frames, level });
+    while (recent[0].frame <= frames - .24 * rate) recent.shift();
+    // Chrome may begin with zeros followed by a rise and fall in microphone gain.
+    if (frames < 1.2 * rate && (firstSignal === undefined || frames - firstSignal < .76 * rate)) return;
+    const levels = recent.map((entry) => entry.level).sort((a, b) => a - b);
+    return Math.min(.018, levels[Math.floor(levels.length * .35)]);
+  };
+}
+
+export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordinary', {
+  initialNoiseFloor = 0, allowOpeningPause = false,
+} = {}) {
   const calibrationFrames = .16 * rate;
-  const calibrationDeadline = .56 * rate;
   const backgroundFrames = .32 * rate;
   let frames = 0;
   let firstVoice = -1;
   let lastVoice = 0;
   let voiceRun = 0;
-  let noiseFloor = .0015;
+  let noiseFloor = Math.max(.0015, initialNoiseFloor);
   let startupFrames = 0;
   let startupLow = Infinity;
   let startupHigh = 0;
-  let calibrated = false;
+  let calibrated = initialNoiseFloor >= MIN_INPUT_LEVEL;
   let voicePeak = 0;
   let background;
 
   return {
-    get ready() { return calibrated || frames >= calibrationDeadline; },
     get trailingSeconds() { return (frames - lastVoice) / rate; },
     push(block) {
-      let sum = 0;
-      let squares = 0;
-      for (const sample of block) {
-        sum += sample;
-        squares += sample * sample;
-      }
-      const level = Math.sqrt(Math.max(0, squares / block.length - (sum / block.length) ** 2));
+      const level = inputLevel(block);
       frames += block.length;
       if (!calibrated) {
-        // A newly opened device may emit zeros before its first real samples.
-        if (level >= .0002) {
+        // A quiet device may not provide enough sound to set a floor during startup.
+        if (level >= MIN_INPUT_LEVEL) {
           startupFrames += block.length;
           startupLow = Math.min(startupLow, level);
           startupHigh = Math.max(startupHigh, level);
         }
-        // The UI may already show listening, but wait for actual samples to learn the room.
         calibrated = startupFrames >= calibrationFrames;
         if (calibrated && startupLow >= startupHigh * .64 && startupLow <= .012) {
           noiseFloor = Math.max(noiseFloor, startupLow);
@@ -125,8 +148,12 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
       let pause = END_PAUSE_SECONDS.ordinary;
       if (heard && quietFrames >= END_PAUSE_SECONDS.short * rate) {
         const ending = speechEnding();
+        const voicedFrames = lastVoice - firstVoice;
         pause = END_PAUSE_SECONDS[ending] ?? pause;
-        if (ending === 'question' && lastVoice - firstVoice >= 3.2 * rate) pause = .78;
+        if (ending === 'question' && voicedFrames >= 3.2 * rate) pause = .78;
+        if (allowOpeningPause && ending !== 'short' && voicedFrames < 2.0 * rate) {
+          pause = Math.max(pause, OPENING_PAUSE_SECONDS);
+        }
       }
       const done = heard ? quietFrames >= pause * rate || (frames - firstVoice) >= maxSeconds * rate
         : frames >= INITIAL_WAIT_SECONDS * rate;
@@ -146,7 +173,7 @@ function waitWhileActive(promise, signal) {
 }
 
 export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECONDS, {
-  onSamples, speechEnding, keepSamples = false,
+  onSamples, speechEnding, keepSamples = false, allowOpeningPause = false,
 } = {}) {
   if (!navigator.mediaDevices?.getUserMedia || !context?.audioWorklet || signal.aborted) {
     throw new Error('Microphone unavailable');
@@ -188,14 +215,14 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   }
 
   const inputRate = context.sampleRate;
-  const speech = createSpeechWindow(inputRate, maxSeconds, speechEnding);
+  const warmup = warmMicrophone(inputRate);
+  let speech;
   const resample = (onSamples || keepSamples) && createSpeechResampler(inputRate);
   const retained = keepSamples ? new Float32Array(RECORD_RATE * maxSeconds) : null;
   const blocks = [];
   let buffered = 0;
   let emitted = 0;
   let heardSpeech = false;
-  let waitingForInput = true;
   let ended = false;
   let resolveInput;
   let resolveRecording;
@@ -240,20 +267,25 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   signal.addEventListener('abort', abort, { once: true });
   for (const track of audioTracks) track.addEventListener('ended', abort, { once: true });
   recorder.port.onmessage = ({ data: block }) => {
-    const { heard, done } = speech.push(block);
-    if (waitingForInput && speech.ready) {
-      waitingForInput = false;
+    blocks.push(block);
+    buffered += block.length;
+    if (!speech) {
+      const initialNoiseFloor = warmup(block);
+      // Keep the sound at the listening cue, but do not use startup to start a turn.
+      if (buffered - blocks[0].length >= inputRate * STARTUP_LEAD_IN_SECONDS) buffered -= blocks.shift().length;
+      if (initialNoiseFloor === undefined) return;
+      speech = createSpeechWindow(inputRate, maxSeconds, speechEnding, { initialNoiseFloor, allowOpeningPause });
       clearTimeout(timer);
       timer = setTimeout(() => stop(), INITIAL_WAIT_SECONDS * 1000 + 300);
       resolveInput(true);
+      return;
     }
+    const { heard, done } = speech.push(block);
     if (heard && !heardSpeech) {
       heardSpeech = true;
       clearTimeout(timer);
       timer = setTimeout(() => stop(), maxSeconds * 1000 + 300);
     }
-    blocks.push(block);
-    buffered += block.length;
     // Preserve the beginning of quiet syllables before the microphone gate opens.
     if (!heardSpeech && buffered - blocks[0].length >= inputRate * LEAD_IN_SECONDS) {
       buffered -= blocks.shift().length;
