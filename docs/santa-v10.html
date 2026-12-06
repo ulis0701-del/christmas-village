@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>小萊姆的聖誕村・跟著雪地腳印</title>
+  <meta name="description" content="沿著雪地腳印走進聖誕村，敲門聽聖誕老公公的祝福。">
+  <meta name="santa-voice-api" content="https://lime-christmas-voice.ulis0701.workers.dev">
+  <link rel="stylesheet" href="snow-road.css?v=7">
+  <link rel="stylesheet" href="visit-voice.css?v=8">
+  <script src="assets/v9-r59/renderer.js?v=4" defer></script>
+  <script src="visit-voice.js?v=32" type="module"></script>
+  <style>
+    body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
+    body[data-village-full][data-visit-state="playing"] .road-canvas {
+      opacity: var(--porch-opacity, 0);
+      transition: none;
+    }
+    body[data-village-full][data-visit-state="ended"] .road-canvas,
+    body[data-village-full][data-visit-state="replay-pending"] .road-canvas { opacity: 0; }
+    @media (prefers-reduced-motion: reduce) {
+      body[data-village-full][data-visit-state="playing"] .road-canvas { transition: none; }
+    }
+  </style>
+</head>
+<body data-village-winter-weather data-village-full data-visit-porch-v9 data-village-finished data-village-ipad data-village-porch-finish data-village-steady data-village-house-metal data-village-blue-hour data-village-character-finish data-village-santa-portrait data-village-santa-workshop data-village-santa-whiskers data-village-santa-hearth data-village-reindeer="v9-r60" data-village-world-version="2" data-village-release="v9-r52" data-visit-media="santa-live-v10" data-visit-portrait="santa-live-v10" data-visit-media-version="1" data-village-snow-craft data-village-winter-trail data-village-winter-walk data-village-santa-portraiture data-road-state="loading" data-view="tour" data-clay="false" data-visit-state="exterior">
+  <main class="stage" aria-label="雪地小路與聖誕木屋">
+    <div id="scene-frame" class="scene-frame">
+      <video
+        id="visit"
+        class="visit-video"
+        playsinline
+        webkit-playsinline
+        preload="none"
+      ></video>
+
+      <canvas
+        id="road-canvas"
+        class="road-canvas"
+        aria-label="雪地小路立體畫面"
+      ></canvas>
+
+      <canvas
+        id="visit-still-canvas"
+        class="visit-still"
+        aria-hidden="true"
+        hidden
+      ></canvas>
+
+      <img
+        id="visit-room-still"
+        class="visit-still"
+        alt=""
+        aria-hidden="true"
+        decoding="async"
+        hidden
+      >
+      <canvas id="santa-mouth-motion" class="santa-mouth-motion" aria-hidden="true" hidden></canvas>
+
+      <span id="footprint-hint" class="footprint-hint" aria-hidden="true" hidden></span>
+      <span id="door-hint" class="door-hint" aria-hidden="true" hidden></span>
+      <span id="knock-ripple" class="knock-ripple" aria-hidden="true" hidden></span>
+
+      <button
+        type="button"
+        id="footprints"
+        class="footprints-hit"
+        aria-label="跟著雪地腳印"
+        hidden
+        disabled
+      ></button>
+
+      <button
+        type="button"
+        id="knock"
+        class="door-hit"
+        aria-label="敲敲門"
+        hidden
+        disabled
+      ></button>
+
+      <p id="santa-subtitle" class="santa-subtitle" hidden></p>
+
+      <button type="button" id="santa-mouth" class="santa-mouth"
+        aria-label="點嘴巴跟聖誕老公公說話" aria-describedby="santa-voice-status" hidden></button>
+
+      <div id="loading-panel" class="status-panel" role="status">
+        雪地小路準備中…
+      </div>
+
+      <div id="lost-panel" class="status-panel" role="status" hidden>
+        畫面暫時中斷，正在重新連線…
+      </div>
+
+      <div id="error-panel" class="status-panel error-panel" role="alert" hidden>
+        <p id="error-message" class="error-message">雪地畫面暫時無法顯示</p>
+        <button type="button" id="retry-load" class="pill-btn">
+          再試一次
+        </button>
+      </div>
+    </div>
+
+    <aside id="santa-voice-panel" class="santa-voice-panel" aria-label="和 AI 聖誕老公公聊天" hidden>
+      <p id="santa-reply" class="santa-line sr-only" aria-live="polite"></p>
+      <p id="santa-voice-status" class="santa-line sr-only" role="status"></p>
+      <div id="santa-topic-choices" class="santa-topic-choices" role="group" aria-label="選一個問題" hidden>
+        <button type="button" data-santa-topic="reindeer_flight">麋鹿會飛嗎？</button>
+        <button type="button" data-santa-topic="reindeer_food">麋鹿吃什麼？</button>
+        <button type="button" data-santa-topic="santa_home">老公公住哪裡？</button>
+        <button type="button" data-santa-topic="christmas_date">聖誕節是哪天？</button>
+      </div>
+      <div class="santa-voice-controls">
+        <button type="button" id="santa-stop-chat" class="santa-icon-action" aria-label="結束聊天" title="結束聊天" hidden>
+          <svg class="santa-control-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+            <rect x="7" y="7" width="10" height="10" rx="2"/>
+          </svg>
+        </button>
+        <button type="button" id="santa-start-chat" class="santa-talk" aria-describedby="santa-voice-status">
+          <svg class="santa-control-icon santa-talk-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true" focusable="false">
+            <rect x="9" y="3.5" width="6" height="11" rx="3"/>
+            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>
+          </svg>
+          <span class="santa-speaking-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="santa-talk-label">跟老公公說話</span>
+        </button>
+        <details id="santa-options" class="santa-options">
+          <summary class="santa-icon-action" aria-label="更多選項" title="更多選項">
+            <svg class="santa-control-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+              <circle cx="5.5" cy="12" r="1.45"/><circle cx="12" cy="12" r="1.45"/><circle cx="18.5" cy="12" r="1.45"/>
+            </svg>
+          </summary>
+          <div class="santa-menu">
+            <button type="button" id="santa-play-reply" hidden>重聽回覆</button>
+            <button type="button" id="santa-captions" aria-pressed="false">顯示字幕</button>
+            <div id="santa-room-actions"></div>
+            <p id="santa-open-voice-note" hidden>自由聊天供滿 18 歲使用。裝置會辨識語音，問題文字和最近三輪對話依 OpenAI 標準資料保留處理。</p>
+          </div>
+        </details>
+      </div>
+      <p id="santa-voice-note" class="santa-voice-note">AI 語音</p>
+    </aside>
+
+    <audio id="steps" src="assets/v9-r45/snow-steps.m4a" data-leg-offsets="0,5.5,11.4,17.9,24.6,30.9" preload="auto"></audio>
+
+    <div id="hud-bottom" class="hud-bottom" hidden>
+      <p id="visit-feedback" class="visit-feedback" role="status" hidden></p>
+      <div id="hud-actions" class="hud-actions">
+        <button type="button" id="resume-visit" class="pill-btn action-btn" hidden disabled>
+          <span>繼續看</span>
+        </button>
+        <button type="button" id="replay" class="pill-btn action-btn" hidden disabled>
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span>再聽一次祝福</span>
+        </button>
+        <button type="button" id="reset-road" class="pill-btn" hidden disabled>
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <ellipse cx="9.2" cy="8.5" rx="2.3" ry="3.4" transform="rotate(-12 9.2 8.5)" />
+            <ellipse cx="9.8" cy="14.2" rx="1.6" ry="1.9" transform="rotate(-10 9.8 14.2)" />
+            <ellipse cx="15.1" cy="10.4" rx="2.2" ry="3.2" transform="rotate(10 15.1 10.4)" />
+            <ellipse cx="14.5" cy="16" rx="1.5" ry="1.8" transform="rotate(8 14.5 16)" />
+          </svg>
+          <span>回村口</span>
+        </button>
+      </div>
+    </div>
+
+    <p id="status" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+  </main>
+</body>
+</html>
