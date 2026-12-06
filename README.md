@@ -2,17 +2,17 @@
 
 從村口沿著六段雪地腳印走到木屋，敲門就會聽到聖誕老公公的祝福。屋內可以按「再聽一次」，也可以回村口重走。
 
-[開啟 GitHub Pages 試玩](https://ulis0701-del.github.io/christmas-village/)
+[開啟聖誕村](https://ulis0701-del.github.io/christmas-village/) · [開啟第九版聖誕村](https://ulis0701-del.github.io/christmas-village/santa-v9.html)
 
 ## 開場祝福
 
 > 小萊姆，聖誕快樂！你自己跟著雪地腳印找到木屋了。遇到新事情，也可以慢慢試。爺爺替你加油！
 
-第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先看向來訪的人，再抬手揮手，另一手自然垂在衣擺旁。揮手、眼皮、嘴型和點頭都以 Blender 逐格渲染。「找到木屋了」這句的兩處停頓已縮短，嘴型和字幕同步調整。開門前會預載影片。字幕與重播時間可在這版的時間資料中查看。[timing.json](docs/assets/santa-live-v9/timing.json)
+第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先看向來訪的人，再抬手揮手，另一手自然垂在衣擺旁。揮手、眼皮、嘴型和點頭都以 Blender 逐格渲染。「找到木屋了」這句的兩處停頓已縮短，嘴型和字幕同步調整。開門前會預載影片。字幕與重播時間可在這版的時間資料中查看。[timing.json](docs/assets/santa-live-v10/timing.json)
 
-原始工作區的 `art/visit3d/build_storybook_visit.py` 以 spaced-hands 主檔建立繪本版角色，再從繪本版主檔渲染開門、揮手及說話畫面。`composite_visit_exterior.py --render-opening` 將門外畫面與新角色合成，`tools/build-online-animated-greeting.mjs encode-storybook` 接回原有錄音及字幕時間。聊天用的靜止人像與嘴型取自同一個結尾姿勢，以 `render_online_greeting_mouth.py --final-pose` 渲染，並用 `tools/build-santa-mouth-atlas.py --save-room` 打包。
+原始工作區從第九版主檔 `art/christmas-village-v9-santa-storybook.blend` 執行 `art/visit3d/build_storybook_visit.py --build-hearth`，建立第十版角色，再從第十版主檔渲染開門、揮手及說話畫面。`composite_visit_exterior.py --render-opening` 將門外畫面與新角色合成，`tools/build-online-animated-greeting.mjs encode-storybook` 接回原有錄音及字幕時間。聊天用的靜止人像與嘴型取自同一個結尾姿勢，以 `render_online_greeting_mouth.py --final-pose` 渲染，並用 `tools/build-santa-mouth-atlas.py --save-room` 打包。
 
-雙手的中指與無名指從指根稍往小指側移，使食指到小指之間的三道指縫分布更均勻。此版的 Blender 主檔為 `art/christmas-village-v9-santa-storybook.blend`。調整招手後，可用 Blender 執行 `art/visit3d/verify_santa_hand_bind.py`，檢查十根手指能否各自彎曲，以及從遊戲鏡頭能否看清兩隻小指與無名指之間的空隙。
+雙手的中指與無名指從指根稍往小指側移，使食指到小指之間的三道指縫分布更均勻。第十版的 Blender 主檔為 `art/christmas-village-v10-santa-hearth.blend`。調整招手後，可用 Blender 執行 `art/visit3d/verify_santa_hand_bind.py`，檢查十根手指能否各自彎曲，以及從遊戲鏡頭能否看清兩隻小指與無名指之間的空隙。
 
 ## 語音對話
 
