@@ -1,0 +1,59 @@
+/* Canvas, film, mouth and interactive targets share the same portrait crop. */
+@media (orientation: landscape) {
+  .santa-menu {
+    left: max(0px, calc(16vw - 85px));
+    right: auto;
+    width: min(13.8rem, calc(34vw - 14px - env(safe-area-inset-right, 0px)));
+    max-height: calc(100vh - 100px);
+    max-height: calc(100dvh - 100px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Short portrait phones need space for the status line and two full touch targets. */
+@media (max-height: 660px) and (max-aspect-ratio: 3/4) {
+  .stage .scene-frame { top: -36px; }
+  .stage .santa-voice-panel {
+    top: calc(50vh + 36vw - 28px);
+    top: calc(50dvh + 36vw - 28px);
+  }
+}
+
+@media (orientation: portrait) and (min-aspect-ratio: 3/4) {
+  .santa-menu {
+    top: calc(100% + .4rem);
+    bottom: auto;
+    max-height: calc(50vh - 28.125vw - 90px);
+    max-height: calc(50dvh - 28.125vw - 90px);
+    max-height: calc(var(--menu-space, 50dvh - 28.125vw - 108px) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+}
+
+@media (max-aspect-ratio: 3/4) {
+  .scene-frame {
+    width: 128vw;
+    height: 72vw;
+  }
+
+  .santa-subtitle {
+    max-width: min(calc(100vw - 24px), 36rem);
+  }
+
+  .santa-voice-panel {
+    top: calc(50vh + 36vw + 8px);
+    top: calc(50dvh + 36vw + 8px);
+    bottom: auto;
+  }
+
+  .santa-menu {
+    top: calc(100% + .4rem);
+    bottom: auto;
+    max-height: calc(50vh - 36vw - 76px - env(safe-area-inset-bottom, 0px));
+    max-height: calc(50dvh - 36vw - 76px - env(safe-area-inset-bottom, 0px));
+    max-height: calc(var(--menu-space, 50dvh - 36vw - 108px) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
