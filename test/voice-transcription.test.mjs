@@ -56,11 +56,11 @@ function fixture({ enabled = true, realtime = false, rateLimited = false, total 
 
   return {
     calls, charges, rates, total: () => entries.get('total'),
-    request(path = 'transcribe', { method = 'POST', body = AUDIO, headers, signal } = {}) {
+    request(path = 'transcribe', { method = 'POST', body = AUDIO, headers, signal, formId = false } = {}) {
       return worker.fetch(new Request('https://worker.example/open-chat/' + path, {
         method, signal,
         headers: { Origin: ORIGIN, ...(body instanceof FormData ? {} : { 'Content-Type': 'audio/wav' }),
-          [VOICE_TURN_ID_HEADER]: TURN_ID, ...headers },
+          ...(formId ? {} : { [VOICE_TURN_ID_HEADER]: TURN_ID }), ...headers },
         body: method === 'POST' ? body : undefined,
         duplex: 'half',
       }), env);
@@ -177,6 +177,23 @@ function spokenRequest(history = []) {
   body.set('history', JSON.stringify(history));
   return { body };
 }
+
+test('form-encoded IDs deduplicate with prior clients and malformed IDs never reach the provider', async () => {
+  const app = fixture({provider:async ({url})=>url.endsWith('/live/sessions') ? liveAnswer(()=>{}) : Response.json({text:''})});
+  const ask = (id, formId=true) => {
+    const {body} = spokenRequest();
+    body.set('turnId', id);
+    return app.request('voice-turn',{body, formId});
+  };
+  assert.equal((await ask('bad')).status, 400);
+  assert.equal((await ask('a'.repeat(32), false)).status, 400);
+  assert.equal(app.charges.length,0);
+  const response = await ask(TURN_ID);
+  assert.equal(response.status,200);
+  await response.text();
+  assert.equal((await app.request('voice-turn', spokenRequest())).status,409);
+  assert.equal(app.calls.filter(c=>c.url.endsWith('transcriptions')).length,1);
+});
 
 test('a smaller lossless upload reaches GPT as the same WAV and an oversized expansion is refused', async () => {
   const app = fixture({ provider: ({ options }) => {

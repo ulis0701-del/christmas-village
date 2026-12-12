@@ -70,7 +70,11 @@ async function readVoiceTurn(request) {
   const parsed = await new Response(bytes, { headers: { 'Content-Type': request.headers.get('Content-Type') } }).formData();
   const file = parsed.get('file');
   const history = parsed.get('history');
-  if ([...parsed.keys()].length !== 2 || !(file instanceof Blob) || !['audio/wav', 'application/gzip'].includes(file.type) ||
+  const turnId = parsed.get('turnId');
+  if (turnId !== null && (typeof turnId !== 'string' || turnId.length !== 32 || !VOICE_TURN_ID_PATTERN.test(turnId))) {
+    return { error: 'bad_turn_id' };
+  }
+  if ([...parsed.keys()].length !== (turnId === null ? 2 : 3) || !(file instanceof Blob) || !['audio/wav', 'application/gzip'].includes(file.type) ||
       file.size > MAX_RECORDING_BYTES || typeof history !== 'string' ||
       encoder.encode(history).length > OPEN_CHAT_BYTE_LIMIT) {
     throw new Error('Invalid voice question form');
@@ -80,7 +84,7 @@ async function readVoiceTurn(request) {
   const wav = file.type === 'application/gzip' ? await readBytes(new Response(
     file.stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'audio/wav' } },
   ), 'audio/wav', MAX_RECORDING_BYTES) : new Uint8Array(await file.arrayBuffer());
-  return { history: previous.history, wav };
+  return { history: previous.history, wav, turnId };
 }
 
 function keyFor(env, openChat) {
@@ -169,7 +173,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
       const signal = request.signal;
       const cancelled = () => json({ error: 'turn_cancelled' }, 499);
       if (signal.aborted) return cancelled();
-      const clientId = request.headers.get(VOICE_TURN_ID_HEADER);
+      let clientId = request.headers.get(VOICE_TURN_ID_HEADER);
       if (clientId !== null && (clientId.length !== 32 || !VOICE_TURN_ID_PATTERN.test(clientId))) {
         return json({ error: 'bad_turn_id' }, 400);
       }
@@ -180,6 +184,10 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         if (voiceTurn) {
           const spoken = await readVoiceTurn(request);
           if (spoken.error) return json({ error: spoken.error }, spoken.error === 'private_question' ? 422 : 400);
+          if (spoken.turnId !== null) {
+            if (clientId !== null) return json({ error: 'bad_turn_id' }, 400);
+            clientId = spoken.turnId;
+          }
           ({ wav, history } = spoken);
           audioCost = recordingCost(wav);
         } else if (transcribe) {

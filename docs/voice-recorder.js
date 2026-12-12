@@ -33,7 +33,15 @@ async function openInput(context, signal) {
       ...(deviceId ? { deviceId } : {}) }, video: false,
   });
   const release = (stream) => stream.getTracks().forEach(track => track.stop());
-  const initial = await request(selectedInputs.get(context));
+  const selected = selectedInputs.get(context);
+  let initial;
+  try {
+    initial = await request(selected);
+  } catch (error) {
+    if (!selected || signal.aborted || !['NotFoundError','OverconstrainedError'].includes(error.name)) throw error;
+    selectedInputs.delete(context);
+    initial = await request();
+  }
   const label = initial.getAudioTracks()[0]?.label;
   if (signal.aborted || !virtualInput.test(label) || !devices.enumerateDevices) return initial;
   selectedInputs.delete(context);
@@ -48,7 +56,7 @@ async function openInput(context, signal) {
       release(alternative);
       return initial;
     }
-    selectedInputs.set(context, { ideal:id });
+    selectedInputs.set(context, { exact:id });
     release(initial);
     return alternative;
   } catch {

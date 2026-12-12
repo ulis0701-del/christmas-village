@@ -193,7 +193,7 @@ test('virtual input is released on switching, and the next turn prefers the same
     control.abort();
     assert.equal(await capture.result, null);
   }
-  assert.deepEqual(choices, [undefined, {exact:'intel'}, {ideal:'intel'}]);
+  assert.deepEqual(choices, [undefined, {exact:'intel'}, {exact:'intel'}]);
   assert.equal(device.stops(), 1);
   assert.equal(realStops, 2);
 });

@@ -2,7 +2,7 @@ import { fromBase64, wavFromSpeech } from './wav.js?v=10';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, VOICE_TURN_ID_HEADER, readOpenQuestion, readSantaReply,
 } from './open-chat-turn.js?v=14';
-import { recordSpeech } from './voice-recorder.js?v=19';
+import { recordSpeech } from './voice-recorder.js?v=20';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=14';
 import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
@@ -274,9 +274,12 @@ async function postVoiceTurn(samples, signal) {
       } catch { /* The same turn can send its regular WAV on this browser. */ }
     }
     body.set('history', JSON.stringify(recentQuestions));
+    // Keep the same deduplication key in the form to avoid an extra CORS
+    // preflight on the first microphone turn.
+    body.set('turnId', voiceRequestId());
     const response = await fetch(`${api}${OPEN_ROUTE}/voice-turn`, {
       method: 'POST', signal: controller.signal, body,
-      headers: { Accept: VOICE_STREAM_TYPE, [VOICE_TURN_ID_HEADER]: voiceRequestId() },
+      headers: { Accept: VOICE_STREAM_TYPE },
     });
     if (!response.ok) {
       const problem = await response.json();

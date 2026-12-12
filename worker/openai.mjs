@@ -37,7 +37,7 @@ const OPEN_CONVERSATION_RULES = [
   '訪客分享感受或經驗時，先簡短回應那件事，不要求改成問句。',
 ].join('\n');
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
-const REALTIME_REPLY = '用一句簡短、完整的台灣口語，約 8 到 16 字。前半句直接回答，後半句可補一個孩子能想像的小細節。不要重複問句、客套或加旁白。';
+const REALTIME_REPLY = '這輪只說一個重點，一口氣說完的短句，約 8 到 12 字，說完就停。只挑一樣東西，不列清單，不補第二句，不反問。不用開場或重說問題。用自然的台灣口語，像「爺爺正喝著熱可可呢！」這麼短。';
 const LIVE_REPLY_LENGTH = '簡單問題用 4 到 7 字回答。故事用約 8 到 10 字。訪客要詳細說明或需要安全提醒才說長一點。';
 const CLARIFY_ANIMAL = '你說的是哪種動物呀？';
 const ANIMAL_REPLY = liveMessage('developer', `訪客還沒說是哪種動物。直接開口，只說這句話「${CLARIFY_ANIMAL}」`);
@@ -332,7 +332,7 @@ export async function runOpenConversation({
     const followUpDeer = lastTurn && /[麋馴驯]鹿/u.test(lastTurn.question + lastTurn.reply) &&
       /牠|它|他|[這这那][隻只]|但是|可是/u.test(understood);
     if ((currentDeer || followUpDeer) && /冷|暖|冬毛|衣服|外套|怕雪/u.test(understood)) {
-      rules.push('說的是拉雪橇的馴鹿。牠厚厚的冬毛就像一件暖外套，毛裡留住的空氣能保暖。若小朋友說沒看見衣服，可以接「對呀，牠的外套就是這身毛呀！」用自己的話接住這個觀察。');
+      rules.push('說的是拉雪橇的馴鹿。問冷不冷時，說「不太怕冷，牠有厚厚的冬毛呀！」。問沒穿衣服時，說「那身毛就是牠的暖外套呀！」。追問為什麼，就說毛裡留住的空氣能保暖。只選符合這一輪的一個意思，用自己的話回答。');
     }
     if (realtime) {
       if (reindeerTracks.test(understood) && trackShape.test(understood) && !explanationRequest.test(understood)) {
