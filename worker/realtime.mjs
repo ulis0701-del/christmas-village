@@ -106,6 +106,41 @@ function readyAudio(pcm, written) {
   return null;
 }
 
+// Only after the complete transcript passes review. A duplicated printed
+// particle alone is not evidence of an extra spoken syllable. Require a
+// separate short final sound after at least 220 ms of quiet in our mono WAV.
+export function finishReviewedReply(reply, audio) {
+  const original = { reply, audio };
+  const duplicate = /([呀啊啦喔哦呢嘛唷])[\s，、,。…！!]+\1([。！!？?…]*)$/u.exec(reply);
+  if (!audio || !duplicate || duplicate.index < 3) return original;
+  const wav = fromBase64(audio);
+  if (wav.length <= 44 || wav.length % 2) return original;
+  const pcm = new Int16Array(wav.buffer, 44);
+  const frame = SAMPLE_RATE / 100;
+  let last = -1, gap = 0;
+  for (let i = Math.floor(pcm.length / frame) - 1; i >= 0; i--) {
+    let power = 0;
+    for (let j = i * frame; j < (i + 1) * frame; j++) power += pcm[j] ** 2;
+    if (power < 120 ** 2 * frame) {
+      if (last >= 0) gap++;
+      continue;
+    }
+    if (last < 0) last = i;
+    if (gap >= 22) {
+      const tail = last - i - gap;
+      if (i < 60 || tail < 8 || tail > 38) return original;
+      const end = (i + 1 + 10) * frame * 2;
+      return {
+        reply: reply.slice(0, duplicate.index + 1) + duplicate[2],
+        audio: toBase64(wavFromPcm(wav.subarray(44, 44 + end), SAMPLE_RATE)),
+      };
+    }
+    if (last - i > 38) return original;
+    gap = 0;
+  }
+  return original;
+}
+
 export async function speakWithRealtime(send, {
   instructions, input, onTiming, signal, onTranscriptReady, connection, onBegin,
 }) {
