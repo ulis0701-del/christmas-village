@@ -1,0 +1,145 @@
+{
+  "video": "visit.mp4",
+  "poster": "../santa-live-v13/room.webp",
+  "fps": 30,
+  "frameCount": 3151,
+  "durationSec": 105.033333,
+  "replayStartSec": 2.433333,
+  "dialogue": "greeting",
+  "captions": [
+    {
+      "text": "呵呵呵！親愛的小寶貝，聖誕快樂！",
+      "startSec": 3.707,
+      "endSec": 7.427
+    },
+    {
+      "text": "我是從遙遠的北極坐著雪橇來的聖誕老公公喔！",
+      "startSec": 7.427,
+      "endSec": 12.037
+    },
+    {
+      "text": "剛剛紅鼻子麋鹿帶著我飛過亮晶晶的雲朵，",
+      "startSec": 12.037,
+      "endSec": 16.397
+    },
+    {
+      "text": "小精靈還偷偷在我的耳朵旁邊說，你現在已經是 4 歲的小帥哥了，",
+      "startSec": 16.397,
+      "endSec": 22.327
+    },
+    {
+      "text": "真的好棒喔！",
+      "startSec": 22.327,
+      "endSec": 23.717
+    },
+    {
+      "text": "聖誕老公公在北極的魔法望遠鏡裡都有看到，",
+      "startSec": 23.717,
+      "endSec": 27.747
+    },
+    {
+      "text": "我知道你最喜歡玩磁力片了，",
+      "startSec": 27.747,
+      "endSec": 30.307
+    },
+    {
+      "text": "每次看你專心拼出好多厲害東西的樣子，",
+      "startSec": 30.307,
+      "endSec": 33.787
+    },
+    {
+      "text": "連小精靈都忍不住幫你拍拍手呢！",
+      "startSec": 33.787,
+      "endSec": 36.997
+    },
+    {
+      "text": "而且呀，聖誕老公公也發現，你最近都會很乖地自己收玩具，",
+      "startSec": 36.997,
+      "endSec": 42.677
+    },
+    {
+      "text": "真的越來越長大了！",
+      "startSec": 42.677,
+      "endSec": 44.627
+    },
+    {
+      "text": "因為看到你表現得這麼棒，聖誕老公公已經特別跟媽媽說了，",
+      "startSec": 44.627,
+      "endSec": 49.877
+    },
+    {
+      "text": "請媽媽把磁力片還給你喔！",
+      "startSec": 49.877,
+      "endSec": 52.527
+    },
+    {
+      "text": "磁力片又要回到你身邊陪你玩了，",
+      "startSec": 52.527,
+      "endSec": 55.677
+    },
+    {
+      "text": "聖誕老公公希望你之後要好好地珍惜它們，",
+      "startSec": 55.677,
+      "endSec": 59.567
+    },
+    {
+      "text": "玩完之後也要繼續當個愛惜玩具、會乖乖收玩具的小幫手喔！",
+      "startSec": 59.567,
+      "endSec": 65.577
+    },
+    {
+      "text": "今年聖誕節，聖誕老公公還要送給你一個禮物及最珍貴的魔法祝福，",
+      "startSec": 65.577,
+      "endSec": 71.937
+    },
+    {
+      "text": "希望你每天都健健康康、平平安安地長大！",
+      "startSec": 71.937,
+      "endSec": 76.127
+    },
+    {
+      "text": "記得要像充滿力量的小超人一樣，乖乖吃飯飯、早早去睡覺，",
+      "startSec": 76.127,
+      "endSec": 81.687
+    },
+    {
+      "text": "這樣身體才會變得強壯，有滿滿的力氣去玩磁力片、",
+      "startSec": 81.687,
+      "endSec": 86.257
+    },
+    {
+      "text": "探索這個奇妙又好玩的世界。",
+      "startSec": 86.257,
+      "endSec": 89.027
+    },
+    {
+      "text": "以後不管去到哪裡，聖誕老公公都會從天上的星星那裡一直守護著你。",
+      "startSec": 89.027,
+      "endSec": 95.747
+    },
+    {
+      "text": "要繼續當一個快樂、善良又勇敢的小男孩喔！我們明年聖誕節再見！",
+      "startSec": 95.747,
+      "endSec": 102.077
+    },
+    {
+      "text": "最喜歡你的",
+      "startSec": 102.077,
+      "endSec": 103.057
+    },
+    {
+      "text": "聖誕老公公 🎅✨",
+      "startSec": 103.057,
+      "endSec": 104.207
+    }
+  ],
+  "subtitles": [],
+  "artRevision": 42,
+  "exteriorRevision": 52,
+  "matchingExteriorFrames": 56,
+  "release": "v9-r52",
+  "voice": {
+    "model": "gpt-4o-mini-tts",
+    "name": "onyx"
+  }
+}
