@@ -12,13 +12,13 @@
 
 ## 開場祝福
 
-目前首頁在敲門後播放新版家庭祝福，長 1 分 43 秒。聽完可以按「再聽一次」。
+目前首頁敲門後播放 1 分 45 秒的家庭祝福，全段採用 Onyx 聲線。直向手機在進屋後拉近老公公，字幕共 25 段。聽完可直接按「再聽一次」或「回村口」。[家庭祝福時間表](docs/assets/santa-family-onyx/timing.json)
 
 第十三版畫面對照使用的原版台詞如下。
 
 > 小萊姆，聖誕快樂！你自己跟著雪地腳印找到木屋了。遇到新事情，也可以慢慢試。爺爺替你加油！
 
-第一段祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先看向來訪的人，再抬手揮手，另一手自然垂在衣擺旁。揮手、眼皮、嘴型和點頭都以 Blender 逐格渲染。「找到木屋了」這句的兩處停頓已縮短，嘴型和字幕同步調整。開門前會預載影片。字幕與重播時間可在這版的時間資料中查看。[timing.json](docs/assets/santa-live-v12/timing.json)
+舊版短祝福使用預錄的 Cedar 聲線和台灣華語長者語氣。老公公開門後先看向來訪的人，再抬手揮手，另一手自然垂在衣擺旁。揮手、眼皮、嘴型和點頭都以 Blender 逐格渲染。「找到木屋了」這句的兩處停頓已縮短，嘴型和字幕同步調整。開門前會預載影片。字幕與重播時間可在這版的時間資料中查看。[timing.json](docs/assets/santa-live-v12/timing.json)
 
 原始工作區以第十一版主檔執行 `art/visit3d/build_storybook_visit.py --build-name`，產生 `art/christmas-village-v12-santa-name.blend`。組片工具 `tools/build-online-name-greeting.py` 將重繪的第 111 至 139 格接入原有近景，保留開門、揮手、聊天人像、嘴型圖集與原始錄音。
 
@@ -28,15 +28,15 @@
 
 ## 語音對話
 
-滿 18 歲的使用者聽完祝福後，點聖誕老公公的嘴巴或「跟老公公說話」。首次使用時請允許瀏覽器開啟麥克風。看到「我在聽」後開始說，說完停一下就會送出。老公公回答完會接著聽下一句。切到背景、關閉頁面或按「結束聊天」會停止收音、清除這次對話的前文。
+滿 18 歲的使用者聽完祝福後，點聖誕老公公的嘴巴或「18+」，閱讀說明後再確認開啟麥克風。只看祝福、重播或取消提示都不會啟動收音。看到「我在聽」後開始說，說完停一下就會送出。老公公回答完會接著聽下一句。切到背景、關閉頁面或按「結束聊天」會停止收音、清除這次對話的前文。
 
-聊天只在畫面下方顯示主要操作與狀態。「更多選項」可以重聽剛才的回覆、開關字幕、再聽一次祝福或回村口。重聽回覆會播放已收到的聲音。說話時，原 Blender 角色的嘴型依播放中的聲音張合，停頓與收音期間回到自然表情。
+聊天只在畫面下方顯示主要操作與狀態。「更多選項」可以重聽剛才的回覆、開關聊天字幕。結束聊天即可再聽一次祝福或回村口。重聽回覆會播放已收到的聲音。說話時，原 Blender 角色的嘴型依播放中的聲音張合，停頓與收音期間回到自然表情。
 
 自由聊天可以問一般問題，例如「為什麼天空是藍色的？」和「那晚上為什麼會變黑？」每句說完後，瀏覽器把當句錄音交給 Cloudflare Worker，再傳給 OpenAI 的 GPT-Transcribe，並提供台灣華語和場景詞彙提示。頁面會顯示語音轉成的文字，並在傳送給回覆模型之前檢查常見的聯絡資料。若辨識有誤，等待回覆時可點「重說這句」。回覆字幕可在更多選項開啟。聊天中重聽回覆，播完會繼續聆聽。本站把前文保存在當次頁面的記憶體，伺服器長期紀錄的是預算與保留款編號。
 
 自由聊天的錄音透過 `/open-chat/voice-turn` 在同一次請求接收辨識文字與回話。Cloudflare Worker 在辨識期間預備 `gpt-realtime-2.1-mini` 連線。審核後只把問題文字、最近三輪對話和固定故事背景交給回覆模型，由 Cedar 用四歲孩子聽得懂的台灣華語回答。模型完成一段回話且通過文字審核後，頁面就能播放。若語音暫時無法播放，頁面會顯示回答文字。舊版文字回覆和固定話題端點仍使用 `gpt-live-1.1`。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Realtime-2.1 mini 文件](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
 
-語音聊天需要 HTTPS、AudioWorklet 和麥克風權限。進入可以聊天的房間後，頁面才載入同一網站提供的約 40 MB 華語辨識器與模型，利用裝置上的句尾線索和停頓判斷何時送出。模型仍在下載時，可根據停頓完成收音並使用雲端轉錄。雲端辨識暫時無法使用時，會嘗試用已就緒的裝置辨識器。 [裝置辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
+語音聊天需要 HTTPS、AudioWorklet 和麥克風權限。成人確認開啟聊天後，頁面才載入同一網站提供的約 40 MB 華語辨識器與模型，利用裝置上的句尾線索和停頓判斷何時送出。模型仍在下載時，可根據停頓完成收音並使用雲端轉錄。雲端辨識暫時無法使用時，會嘗試用已就緒的裝置辨識器。 [裝置辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 
 ## 部署與啟用
 
@@ -55,3 +55,9 @@ pnpm dlx wrangler@4.170.0 deploy --config worker/wrangler.jsonc
 戶外場景使用 Blender 與 Three.js，雪、木紋、樹皮與松枝使用 [Poly Haven CC0 素材](https://polyhaven.com/license)。聖誕老公公的人體底模使用 [MakeHuman CC0 核心資產](https://www.makehumancommunity.org/about/license.html)。
 
 裝置上的華語關鍵詞辨識使用 Sherpaw 與 Sherpa-ONNX WenetSpeech 模型。 [授權及版本](docs/assets/voice-topics-v1/SOURCES.md)
+
+## 正式版瀏覽器驗收
+
+在安裝 Playwright 和 Chrome 的開發環境，於此目錄執行 `node qa/release.cjs live https://ulis0701-del.github.io/christmas-village/ full`。設定 `QA_ENGINE=webkit` 可切換至 Playwright WebKit，`QA_PHONE=1` 以手機視窗從村口開始。可用 `QA_OUT` 指定已存在的截圖與記錄目錄，預設使用系統暫存目錄。
+
+驗收包含六段路程連點、敲門、原速播放、字幕比對、轉向、語音提示取消、三次重播起始與回村口。重播確認開頭後會跳至片尾。設定 `QA_CONTINUOUS=1` 則會在確認開頭後用三倍速繼續播完整段重播。省略 `full` 則首播也會快轉抽查。這套測試不開啟麥克風，也不送出對話。

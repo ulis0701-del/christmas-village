@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 238">
+  <defs>
+    <radialGradient id="halo"><stop stop-color="#ffe09e" stop-opacity=".28"/><stop offset="1" stop-color="#ffda96" stop-opacity="0"/></radialGradient>
+    <path id="star" d="M0-18Q1-2 10 0Q1 2 0 18Q-1 2-10 0Q-1-2 0-18" fill="#ffe8b3"/>
+  </defs>
+  <circle cx="200" cy="71" r="46" fill="url(#halo)"/>
+  <use href="#star" x="200" y="71"/>
+  <g opacity=".75">
+    <use href="#star" transform="translate(66 92) scale(.35)"/>
+    <use href="#star" transform="translate(315 45) scale(.28)"/>
+    <use href="#star" transform="translate(292 131) scale(.41)"/>
+    <use href="#star" transform="translate(126 164) scale(.3)"/>
+  </g>
+  <path d="M18 40h.1m20 98h.1M92 23h.1M104 78h.1M132 57h.1M217 143h.1M226 34h.1M260 85h.1M339 93h.1M370 62h.1M385 161h.1M350 187h.1M74 195h.1M249 200h.1M19 222h.1M165 115h.1M152 19h.1" stroke="#fff5db" stroke-width="2.2" stroke-linecap="round" opacity=".62"/>
+</svg>

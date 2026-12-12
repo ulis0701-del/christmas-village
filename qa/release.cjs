@@ -1,0 +1,169 @@
+// Run against the public site or a static server serving docs/ with byte ranges.
+const path = require('node:path');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const timing = require('../docs/assets/santa-family-onyx/timing.json');
+const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
+const full = mode === 'full';
+const dir = process.env.QA_OUT || require('node:os').tmpdir();
+const webkit = process.env.QA_ENGINE === 'webkit';
+const phone = process.env.QA_PHONE === '1';
+const states = ['entry', 'fence', 'square', 'sled', 'sidewall', 'porch', 'door'];
+
+async function go() {
+  const browser = webkit ? await pw.webkit.launch({ executablePath: process.env.WEBKIT_PATH }) :
+    await pw.chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const p = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1366, height: 768 },
+      hasTouch: true, isMobile: phone,
+    });
+    const errors = [], requests = [], stats = [];
+    p.on('pageerror', e => errors.push(e.message));
+    p.on('request', r => { if (r.url().startsWith('http')) requests.push(r.url()); });
+    p.on('response', r => { if (r.status() >= 400) errors.push([r.status(), r.url()]); });
+    const snap = name => p.screenshot({ path: path.join(dir, tag + '-' + name + '.jpg'), quality: 90 });
+    const resize = async (width, height) => {
+      await p.setViewportSize({ width, height });
+      await p.waitForTimeout(500);
+    };
+    const road = s => p.waitForFunction(s => document.body.dataset.roadState === s, s, { timeout: 70000 });
+    const visit = async (s, timeout = 165000) => {
+      try {
+        await p.waitForFunction(s => document.body.dataset.visitState === s, s, { timeout });
+      } catch (error) {
+        console.log('visit interrupted', await video.evaluate(v => ({
+          currentTime: v.currentTime, seeking: v.seeking, ready: v.readyState, paused: v.paused,
+          feedback: document.querySelector('#visit-feedback').innerText, error: v.error?.message,
+        })).catch(() => 'page unavailable'));
+        throw error;
+      }
+    };
+    const video = p.locator('#visit');
+    const seekEnd = () => video.evaluate(v => { v.currentTime = v.duration - 1.3; });
+    const visibleTarget = async (selector, whole = false) => {
+      const box = await p.locator(selector).boundingBox();
+      const { width, height } = p.viewportSize();
+      assert(box, selector + ' is missing');
+      const { x, y, width: w, height: h } = box;
+      assert(Math.min(width, x+w) - Math.max(0, x) >= 43.9 &&
+        Math.min(height, y+h) - Math.max(0, y) >= 43.9, selector + ' has insufficient visible area');
+      if (whole) assert(x >= 0 && y >= 0 && x+w <= width && y+h <= height, selector + ' is clipped');
+      return box;
+    };
+    try {
+      await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 70000 });
+      for (const s of states) {
+        await road(s);
+        await p.waitForTimeout(250);
+        const frame = await p.locator('#scene-frame').boundingBox();
+        assert(Math.abs(frame.x + frame.width/2 - p.viewportSize().width/2) < 2, 'off-centre camera at ' + s);
+        await snap(s);
+        const target = s === 'door' ? '#knock' : '#footprints';
+        const box = await visibleTarget(target);
+        stats.push({ s, box });
+        console.log(s, box);
+        if (s === 'door') break;
+        await p.locator(target).tap();
+        // A second tap during the walk must not skip a stop.
+        const { width, height } = p.viewportSize();
+        await p.touchscreen.tap(Math.max(1, Math.min(width-1, box.x+box.width/2)),
+          Math.min(height-1, box.y+box.height/2));
+      }
+      await video.evaluate(v => {
+        const subtitle = document.querySelector('#santa-subtitle');
+        window.audit = { cues: [], overflow: [], starts: [], waiting: [] };
+        new MutationObserver(() => {
+          if (subtitle.hidden || window.audit.cues.at(-1) === subtitle.textContent) return;
+          window.audit.cues.push(subtitle.textContent);
+          const r = subtitle.getBoundingClientRect();
+          if (r.left < 0 || r.right > innerWidth) window.audit.overflow.push(subtitle.textContent);
+        }).observe(subtitle, { attributes: true, childList: true });
+        v.addEventListener('playing', () => window.audit.starts.push(v.currentTime));
+        v.addEventListener('waiting', () => window.audit.waiting.push(v.currentTime));
+      });
+      await p.locator('#knock').tap();
+      await visit('playing');
+      await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
+      const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
+      assert(media.src.includes('santa-family-onyx/visit.mp4') && !media.muted);
+      assert(Math.abs(media.duration - timing.durationSec) < .08);
+      await snap('hello');
+      await resize(390, 844);
+      await snap('phone');
+      if (full) {
+        await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 57, null, {timeout: 85000});
+      } else {
+        await video.evaluate(v => { v.currentTime = 57; });
+        await p.waitForTimeout(600);
+      }
+      await snap('phone-mid');
+      await resize(844, 390);
+      await snap('landscape');
+      await resize(390, 844);
+      if (!full) await seekEnd();
+      await visit('ended');
+      await p.waitForTimeout(1100);
+      await snap('end');
+      const audit = await p.evaluate(() => window.audit);
+      console.log('first playback', media, audit.cues.length, 'cues, waiting at', audit.waiting);
+      stats.push({ media, audit });
+      if (full) assert.deepEqual(audit.cues, timing.captions.map(c => c.text));
+      assert.deepEqual(audit.overflow, []);
+      assert(await p.locator('#santa-subtitle').isHidden());
+      assert(await p.locator('#replay').isVisible(), 'replay must be directly available');
+      for (const [w,h] of [[320,568],[768,1024],[844,390],[1366,768],[640,640]]) {
+        await resize(w,h);
+        for (const id of ['#replay','#reset-road','#adult-chat','#santa-mouth']) await visibleTarget(id, true);
+        await snap('menu'+w);
+        await p.locator('#santa-mouth').tap();
+        await p.locator('#voice-notice[open]').waitFor({timeout: 5000});
+        await visibleTarget('#voice-consent', true);
+        if (w === 320) {
+          assert(await p.locator('#voice-consent').isDisabled(), 'guard against a rapid second tap');
+          await p.locator('#voice-consent:enabled').waitFor({ timeout: 3000 });
+          await snap('notice');
+        }
+        await p.locator('#voice-notice button[autofocus]').tap();
+        assert(await p.locator('#voice-notice').isHidden());
+      }
+      await p.locator('#adult-chat').tap();
+      await p.keyboard.press('Escape');
+      await p.locator('#voice-notice').waitFor({state:'hidden', timeout: 4000});
+      for (const [w,h] of [[1366,768],[390,844],[768,1024]]) {
+        await resize(w,h);
+        await p.evaluate(() => { window.audit.starts = []; });
+        await p.locator('#replay').tap();
+        await visit('playing', 25000);
+        const cue = await video.evaluate(v => v.currentTime);
+        assert(cue >= 2.3 && cue <= 3.7, 'replay must become visible at the indoor cue: ' + cue);
+        console.log('visible replay position', cue);
+        await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 4.9);
+        assert(await p.locator('#santa-subtitle').isVisible());
+        if (process.env.QA_CONTINUOUS) {
+          await video.evaluate(v => { v.playbackRate = 3; });
+        } else {
+          await seekEnd();
+        }
+        await visit('ended', process.env.QA_CONTINUOUS ? 135000 : 25000);
+        await video.evaluate(v => { v.playbackRate = 1; });
+        console.log('replay', w, await p.evaluate(() => window.audit.starts));
+      }
+      await p.locator('#reset-road').tap();
+      await road('entry');
+      await visibleTarget('#footprints');
+      assert(await p.locator('#santa-mouth').isHidden());
+      assert(!requests.some(url => /voice-open-zh-v1|voice-open-worker|workers\.dev|\/poses\.webp/.test(url)),
+        'unexpected chat traffic without consent');
+      assert.deepEqual(errors, []);
+      console.log('Returned to entry. No chat requests, HTTP errors or page exceptions.');
+    } finally {
+      const state = await p.evaluate(() => [document.body.dataset.roadState, document.body.dataset.visitState]).catch(() => null);
+      console.log('final state', state, errors);
+      fs.writeFileSync(path.join(dir,tag+'.json'), JSON.stringify({stats,requests,errors},null,2));
+      if (state) await snap('last');
+    }
+  } finally { await browser.close(); }
+}
+go().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 112">
+  <defs>
+    <path id="fir" d="M0-92l-11 28 5-2-12 22 8-3-14 24 9-3L-31 0h62L15-26l9 3L10-47l8 3L6-66l5 2Z"/>
+  </defs>
+  <g fill="#99bad5" opacity=".13">
+    <path d="M0 53Q80 74 144 82T300 77L400 58V112H0Z"/>
+    <use href="#fir" transform="translate(22 74) scale(.72)"/>
+    <use href="#fir" transform="translate(60 85) scale(.42)"/>
+    <use href="#fir" transform="translate(78 86) scale(.31)"/>
+    <use href="#fir" transform="translate(350 83) scale(.49)"/>
+    <use href="#fir" transform="translate(374 75) scale(.58)"/>
+  </g>
+  <g fill="#070f1f" opacity=".6">
+    <path d="M0 64Q80 101 217 94T400 65V112H0Z"/>
+    <use href="#fir" transform="translate(0 87) scale(.83)"/>
+    <use href="#fir" transform="translate(41 92) scale(.52)"/>
+    <use href="#fir" transform="translate(89 99) scale(.26)"/>
+    <use href="#fir" transform="translate(311 97) scale(.29)"/>
+    <use href="#fir" transform="translate(337 93) scale(.42)"/>
+    <use href="#fir" transform="translate(392 89) scale(.93)"/>
+  </g>
+</svg>

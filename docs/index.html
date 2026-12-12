@@ -8,10 +8,11 @@
   <meta name="santa-voice-api" content="https://lime-christmas-voice.ulis0701.workers.dev">
   <link rel="stylesheet" href="snow-road.css?v=7">
   <link rel="stylesheet" href="visit-voice.css?v=8">
-  <link rel="stylesheet" href="assets/v13-village/framing.css?v=1">
+  <link rel="stylesheet" href="assets/v13-village/framing.css?v=2">
+  <link rel="stylesheet" href="holiday.css?v=1">
   <script type="module" src="assets/v13-village/framing.js?v=1"></script>
-  <script src="assets/v13-village/renderer.js?v=1" defer></script>
-  <script src="visit-voice.js?v=32" type="module"></script>
+  <script src="assets/v13-village/renderer.js?v=2" defer onerror="document.documentElement.dataset.roadUnavailable='true'"></script>
+  <script src="visit-voice.js?v=33" type="module"></script>
   <style>
     body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
     body[data-village-full][data-visit-state="playing"] .road-canvas {
@@ -87,7 +88,11 @@
         aria-label="點嘴巴跟聖誕老公公說話" aria-describedby="santa-voice-status" hidden></button>
 
       <div id="loading-panel" class="status-panel" role="status">
-        雪地小路準備中…
+        <svg class="winter-mark" viewBox="-22 -22 44 44" width="42" height="42" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.65" aria-hidden="true">
+          <path id="crystal" d="M0 -20V20M-5 -15L0 -10L5 -15 M-5 15L0 10L5 15"/>
+          <use href="#crystal" transform="rotate(60)"/><use href="#crystal" transform="rotate(120)"/>
+        </svg>
+        正在準備聖誕村…
       </div>
 
       <div id="lost-panel" class="status-panel" role="status" hidden>
@@ -102,7 +107,14 @@
       </div>
     </div>
 
-    <aside id="santa-voice-panel" class="santa-voice-panel" aria-label="和 AI 聖誕老公公聊天" hidden>
+    <aside id="santa-voice-panel" class="santa-voice-panel" aria-label="聖誕木屋" hidden>
+      <div id="santa-room-actions">
+        <button id="adult-chat" type="button" aria-label="成人語音聊天，限滿 18 歲" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="1.8" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M9 21h6"/>
+          </svg>18+
+        </button>
+      </div>
       <p id="santa-reply" class="santa-line sr-only" aria-live="polite"></p>
       <p id="santa-voice-status" class="santa-line sr-only" role="status"></p>
       <div id="santa-topic-choices" class="santa-topic-choices" role="group" aria-label="選一個問題" hidden>
@@ -134,7 +146,6 @@
           <div class="santa-menu">
             <button type="button" id="santa-play-reply" hidden>重聽回覆</button>
             <button type="button" id="santa-captions" aria-pressed="false">顯示字幕</button>
-            <div id="santa-room-actions"></div>
             <p id="santa-open-voice-note" hidden>自由聊天供滿 18 歲使用。裝置會辨識語音，問題文字和最近三輪對話依 OpenAI 標準資料保留處理。</p>
           </div>
         </details>
@@ -142,6 +153,14 @@
       <p id="santa-voice-note" class="santa-voice-note">AI 語音</p>
     </aside>
 
+    <dialog id="voice-notice" aria-labelledby="voice-title" aria-describedby="voice-details">
+      <h2 id="voice-title">和老公公聊天</h2>
+      <p id="voice-details">AI 語音聊天限滿 18 歲的成人使用。每句錄音會送交 OpenAI 轉錄，問題和最近三輪對話也會送出。回答後會繼續收音，按停止鍵即可結束。</p>
+      <form method="dialog">
+        <button class="pill-btn" autofocus>先不聊天</button>
+        <button type="button" class="pill-btn" id="voice-consent">我是成人，開啟麥克風</button>
+      </form>
+    </dialog>
     <audio id="steps" src="assets/v9-r45/snow-steps.m4a" data-leg-offsets="0,5.5,11.4,17.9,24.6,30.9" preload="auto"></audio>
 
     <div id="hud-bottom" class="hud-bottom" hidden>
@@ -155,7 +174,7 @@
             <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
             <path d="M3 3v5h5" />
           </svg>
-          <span>再聽一次祝福</span>
+          <span>再聽一次</span>
         </button>
         <button type="button" id="reset-road" class="pill-btn" hidden disabled>
           <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -171,5 +190,32 @@
 
     <p id="status" class="sr-only" aria-live="polite" aria-atomic="true"></p>
   </main>
+  <script>
+    // This recovery path also works when the WebGL bundle itself fails to arrive.
+    (() => {
+      const loading = document.getElementById('loading-panel');
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'pill-btn';
+      retry.textContent = '重新載入';
+      retry.onclick = () => location.reload();
+      function offerReload(failed) {
+        if (document.body.dataset.roadState !== 'loading') return;
+        loading.replaceChildren(failed ? '聖誕村沒有載入成功' : '雪地小路還在準備中…', retry);
+      }
+      window.addEventListener('DOMContentLoaded', () => {
+        if (document.documentElement.dataset.roadUnavailable) offerReload(true);
+      });
+      setTimeout(() => offerReload(false), 25000);
+      const lost = document.getElementById('lost-panel');
+      let timeout;
+      new MutationObserver(() => {
+        clearTimeout(timeout);
+        if (!lost.hidden) timeout = setTimeout(() => {
+          if (!lost.hidden) lost.replaceChildren('畫面尚未恢復', retry);
+        }, 10000);
+      }).observe(lost, {attributes:true, attributeFilter:['hidden']});
+    })();
+  </script>
 </body>
 </html>

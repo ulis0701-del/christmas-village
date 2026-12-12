@@ -29,6 +29,9 @@ const topicChoices = document.getElementById('santa-topic-choices');
 const options = document.getElementById('santa-options');
 const captions = document.getElementById('santa-captions');
 const roomActions = document.getElementById('santa-room-actions');
+const voiceNotice = document.getElementById('voice-notice');
+const adultChat = document.getElementById('adult-chat');
+const consent = document.getElementById('voice-consent');
 const hudActions = document.getElementById('hud-actions');
 const replayGreeting = document.getElementById('replay');
 const returnVillage = document.getElementById('reset-road');
@@ -52,7 +55,7 @@ const initialPrompt = '點一下，看到「我在聽」再說話。';
 const choosePrompt = '還想聊，點嘴巴或選一個問題。';
 const retryPrompt = '剛才沒聽清楚。可以再說一次。';
 const localVoiceError = '語音辨識暫時開不起來。可以點一個問題。';
-const micMessage = '麥克風沒開啟。可以點一個問題，或在 Safari 允許麥克風後再試。';
+const micMessage = '麥克風沒開啟。可以點一個問題，或在瀏覽器允許麥克風後再試。';
 const replayPrompt = '聲音暫時沒播出。可以從更多選項重聽。';
 const silentReply = '這句暫時沒有聲音。你可以點一下繼續聊。';
 const sessionEnded = '這次聊天先到這裡。';
@@ -108,6 +111,11 @@ function showPhase(next, message, offerTopics = false) {
   else if (!busy && retryQuestion) talkLabel.textContent = '重試回答';
   else talkLabel.textContent = talkLabels[next] ?? '準備中…';
   endChat.hidden = !chatActive;
+  if (adultChat) {
+    adultChat.hidden = budgetDepleted || chatActive;
+    voicePanel.toggleAttribute('data-chat-active', chatActive);
+    roomActions.hidden = chatActive && busy;
+  }
   listenAgain.hidden = !hasAudio(lastReply);
   listenAgain.disabled = busy && next !== 'recording';
   topicChoices.hidden = busy || budgetDepleted || voiceRoute === OPEN_ROUTE || !offerTopics;
@@ -136,6 +144,7 @@ function finishTurn(controller, resume) {
 }
 
 function clearSession({ keepReply = false } = {}) {
+  if (voiceNotice?.open) voiceNotice.close();
   cancelTurn();
   options.open = false;
   if (!keepReply) lastReply = null;
@@ -307,7 +316,7 @@ roomStill.addEventListener('load', showChatRoomStill);
 
 function observeRoom() {
   const state = body.dataset.visitState;
-  if (state === 'playing') void getReady();
+  updateSubtitle();
   const next = state === 'ended';
   if (next === inRoom) return;
   inRoom = next;
@@ -318,17 +327,10 @@ function observeRoom() {
     clearSession();
     return;
   }
-  // Load the chat's large audio and mouth assets after the greeting has played.
-  void mouthMotion.prepare();
   showChatRoomStill();
-  roomActions.append(replayGreeting, returnVillage);
+  roomActions.prepend(replayGreeting, returnVillage);
   showPhase('idle', budgetDepleted ? errors.budget_limit : initialPrompt);
-  getReady().then((ready) => {
-    if (inRoom) warmQuestionListener(ready);
-    if (!ready && inRoom && phase === 'idle' && !chatActive && !budgetDepleted) {
-      showPhase('idle', errors.voice_unavailable);
-    }
-  });
+  if (adultChat) replayGreeting.focus({ preventScroll: true });
 }
 
 const visitObserver = new MutationObserver(observeRoom);
@@ -336,17 +338,32 @@ visitObserver.observe(body, { attributes: true, attributeFilter: ['data-visit-st
 observeRoom();
 
 function updateSubtitle() {
+  const state = body.dataset.visitState;
+  // Keep the porch framing until the cut to Santa. Scale his mouth and hit area together.
+  body.toggleAttribute('data-closeup', state === 'ended' || (state === 'playing' && visit.currentTime >= 3.57));
   const current = body.dataset.visitState === 'playing' && !visit.ended ?
-    greetingCues.find(({ startSec, endSec }) => visit.currentTime >= startSec && visit.currentTime <= endSec + .12) : null;
+    greetingCues.find(({ startSec, endSec }) => visit.currentTime >= startSec && visit.currentTime < endSec) : null;
   subtitle.hidden = !current;
   if (current && subtitle.textContent !== current.text) subtitle.textContent = current.text;
 }
 for (const event of ['timeupdate', 'seeking', 'ended', 'emptied']) visit.addEventListener(event, updateSubtitle);
 const visitMedia = body.dataset.visitMedia ?? body.dataset.villageRelease;
-fetch(`assets/${visitMedia}/timing.json`).then((response) => response.json()).then(({ captions }) => {
-  if (Array.isArray(captions)) greetingCues = captions;
-  updateSubtitle();
-}).catch(() => {});
+async function loadCaptions() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(`assets/${visitMedia}/timing.json`, {
+        cache: attempt ? 'reload' : 'default',
+      });
+      if (!response.ok) continue;
+      const timing = await response.json();
+      if (!Array.isArray(timing.captions)) return;
+      greetingCues = timing.captions;
+      updateSubtitle();
+      return;
+    } catch { /* The video remains available if captions are offline. */ }
+  }
+}
+void loadCaptions();
 
 function readyAudio() {
   const Context = window.AudioContext ?? window.webkitAudioContext;
@@ -567,6 +584,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
   showPhase('checking', '正在準備聊天…');
   // Unlock playback in the touch handler before any network or model work.
   const context = readyAudio();
+  void mouthMotion.prepare();
   let continueChat = false;
   try {
     const route = await getReady();
@@ -661,7 +679,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
       speechListener = null;
       showPhase('idle', voiceRoute === OPEN_ROUTE ? '語音辨識暫時開不起來。你可以再試一次。' : localVoiceError, true);
     } else if (phase === 'opening') {
-      const permissionNotice = voiceRoute === OPEN_ROUTE ? '請在 Safari 允許麥克風，再點一下老公公的嘴巴。' : micMessage;
+      const permissionNotice = voiceRoute === OPEN_ROUTE ? '麥克風尚未開啟。請在瀏覽器允許麥克風後再試。' : micMessage;
       showPhase('idle', errors[error.message] ?? permissionNotice, true);
     } else {
       showPhase('idle', errors[error.message] ?? genericError, error.message === 'bad_topic');
@@ -671,10 +689,31 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
   }
 }
 
-mouth.addEventListener('click', () => { void doTurn(); });
+let consentDelay;
+function requestChat(retryAnswer = false) {
+  if (!inRoom || budgetDepleted || document.hidden) return;
+  if (voiceNotice && !chatActive) {
+    if (!voiceNotice.open) {
+      // A second tap at the same spot must not also accept the microphone prompt.
+      clearTimeout(consentDelay);
+      consent.disabled = true;
+      voiceNotice.showModal();
+      consentDelay = setTimeout(() => { consent.disabled = false; }, 650);
+    }
+    return;
+  }
+  void doTurn({ retryAnswer });
+}
+adultChat?.addEventListener('click', () => requestChat());
+consent?.addEventListener('click', () => {
+  if (!voiceNotice.open || document.hidden || !inRoom) return;
+  voiceNotice.close();
+  void doTurn();
+});
+mouth.addEventListener('click', () => requestChat());
 startChat.addEventListener('click', () => {
   if (phase === 'waiting' && voiceRoute === OPEN_ROUTE) cancelTurn();
-  void doTurn({ retryAnswer: true });
+  requestChat(true);
 });
 topicChoices.addEventListener('click', ({ target }) => {
   const topic = target.closest('button')?.dataset.santaTopic;
@@ -721,6 +760,13 @@ captions.addEventListener('click', () => {
 });
 roomActions.addEventListener('click', ({ target }) => {
   if (target.closest('#replay, #reset-road')) clearSession();
+  // WebKit can pause or rewind to zero when repeatedly seeking from EOF.
+  // Reset its decoder inside the tap, before the player seeks and calls play().
+  // The current room portrait stays visible until the first valid replay frame.
+  if (adultChat && target.closest('#replay') && visit.ended && roomStill.naturalWidth &&
+      /AppleWebKit/.test(navigator.userAgent) && !/Chrome\/|Chromium\//.test(navigator.userAgent)) {
+    visit.load();
+  }
 }, { capture: true });
 options.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {

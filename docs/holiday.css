@@ -1,0 +1,107 @@
+.winter-mark { color: #ffda96; filter: drop-shadow(0 0 8px #ffc05f55); }
+.status-panel { width: max-content; }
+/* Prevent focus scrolling from panning the cropped scene on narrow screens. */
+.stage { overflow: clip; }
+.scene-frame { box-shadow: 0 0 36px #06091580; }
+.santa-subtitle { text-wrap: balance; pointer-events: none; }
+.stage .santa-voice-panel {
+  top: auto;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+}
+#santa-voice-panel:not([data-chat-active]) :is(.santa-voice-controls,.santa-voice-note) {
+  display: none;
+}
+#santa-room-actions {
+  display: flex;
+  gap: clamp(6px, 2vw, 12px);
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+#santa-room-actions button, #voice-notice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 48px;
+  gap: .3em;
+  line-height: 1.35;
+  font-family: inherit;
+  font-size: clamp(.88rem, 4.3vw, 1rem);
+  font-weight: 600;
+  letter-spacing: .02em;
+  padding: .65em clamp(10px, 3vw, 20px);
+  color: #ffefd5;
+  background: #302321f5;
+  border: 1px solid #ffd99d85;
+  border-radius: 30px;
+  box-shadow: 0 4px 14px #10090655;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#santa-room-actions .btn-icon { width: 1.25em; height: 1.25em; }
+#santa-room-actions #replay, #voice-notice button[autofocus] {
+  color: #482817;
+  background: linear-gradient(#ffebbb, #efbd7d);
+  border-color: #ffe3b0;
+}
+#santa-room-actions #adult-chat { font-size: .8rem; font-weight: 500; }
+#santa-room-actions button:active { transform: scale(.97); }
+#voice-notice {
+  width: min(25rem, 92vw);
+  max-height: 88dvh;
+  padding: clamp(16px, 4vw, 26px);
+  background: #2d201e;
+  color: #fff3dc;
+  border: 1px solid #c19d6e;
+  border-radius: 22px;
+}
+#voice-notice:not([open]) { display: none; }
+#voice-notice::backdrop { background: #100e15b8; }
+#voice-notice h2 { margin: 0; font-size: 1.28rem; }
+#voice-notice p { line-height: 1.75; font-size: .94rem; }
+#voice-notice form { display: flex; flex-wrap: wrap; gap: .7rem; }
+#voice-notice button { flex: auto; font-size: .9rem; padding: 10px; }
+#voice-notice button:disabled { opacity: .65; cursor: default; }
+.stage .santa-menu {
+  top: auto;
+  bottom: calc(100% + .5rem);
+  right: 0;
+  left: auto;
+  width: min(14rem, calc(100vw - 70px));
+  max-height: calc(100dvh - 126px - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+}
+@media (orientation: portrait) {
+  body[data-village-full] .stage {
+    background: radial-gradient(ellipse at 50% 34%, #395574, #182c47 54%, #0e192d);
+  }
+  body[data-village-full][data-closeup] .stage {
+    background: radial-gradient(ellipse at 50% 40%, #653c32, #331e21 60%, #21151c);
+  }
+  .stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      url("winter-sky.svg") center top / 100% auto no-repeat,
+      url("winter-ridge.svg") center bottom / 100% auto no-repeat;
+  }
+  .stage .scene-frame { top: 0; }
+  .stage #santa-voice-panel:not([data-chat-active]) {
+    bottom: max(calc(14px + env(safe-area-inset-bottom, 0px)), 25dvh - 18vw - 25px);
+  }
+}
+@media (max-aspect-ratio: 2/3) {
+  [data-closeup] .scene-frame { transform: scale(1.25); }
+  [data-closeup] .santa-subtitle { max-width: calc(80vw - 16px); font-size: .75rem; }
+  .stage #santa-voice-panel:not([data-chat-active]) {
+    bottom: max(calc(14px + env(safe-area-inset-bottom, 0px)), 25dvh - 22.5vw - 25px);
+  }
+}
+@media (max-aspect-ratio: 2/3) and (prefers-reduced-motion: no-preference) {
+  [data-closeup] .scene-frame { transition: transform .8s ease-out; }
+}
