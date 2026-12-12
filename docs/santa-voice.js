@@ -142,7 +142,8 @@ export function finishSantaVoice(buffer, text, context) {
   // Keep the same EQ for a short exclamation or a number, but don't infer
   // its duration from a character count. Always preserve the original attack.
   let samples;
-  if (span < .55 || words < 4 || /[\p{Number}a-z]/iu.test(text) || words / span < 2.8 || words / span > 7.5) {
+  const minimumRate = words >= 7 ? 2.35 : 2.8;
+  if (span < .55 || words < 4 || /[\p{Number}a-z]/iu.test(text) || words / span < minimumRate || words / span > 7.5) {
     samples = warmVoice(x, rate, 1);
   } else {
     const trimmed = x.subarray(0, tail + Math.round(.17 * rate));
@@ -152,7 +153,11 @@ export function finishSantaVoice(buffer, text, context) {
     // Leave room for the retained breaths when targeting 5.05 audible
     // syllables/sec. Never stretch an expressive sentence all the way to fit.
     const target = words / 5.12 + pauses * .055;
-    const seconds = clamp(target, spoken * .8, spoken * 1.13);
+    // A whole line can come back syllable by syllable. Give that delivery
+    // more time than an ordinary sentence, without dropping correction entirely.
+    const slow = words >= 7 && words / spoken < 3.6;
+    const seconds = slow ? Math.max(spoken * .63, words / 4.45) :
+      clamp(target, spoken * .8, spoken * 1.13);
     const length = clip.length + Math.round((seconds - spoken) * rate);
     samples = tempo(warmVoice(clip, rate, registerRatio(clip, rate)), rate, length);
   }

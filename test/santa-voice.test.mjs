@@ -48,6 +48,17 @@ test('high registers settle gently without flattening the whole voice, replay is
   assert.deepEqual(raw.getChannelData(0), before);
 });
 
+test('a very drawn out ten-syllable line still gets cadence correction at phone and desktop rates', () => {
+  for (const rate of [44100, 48000]) {
+    const line = process(clip(rate, 3.66, 95, .32), '像兩片並排的小葉子呀。');
+    assert.ok(line.length / rate >= 2.35 && line.length / rate <= 2.65);
+    assert.ok(Math.abs(hz(line) - 95) < 2);
+    // A drawn-out word or a pause without a full line has no reliable rate.
+    const call = clip(rate, 3.66, 95, .32);
+    assert.equal(process(call, '小萊姆！').length, call.length);
+  }
+});
+
 test('avoid rushing the words on either side of a long pause, and retain the breath', () => {
   const two = clip(24000, 2.2, 95);
   two.getChannelData(0).fill(0, 19200, 33600);

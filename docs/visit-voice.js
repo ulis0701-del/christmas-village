@@ -9,7 +9,7 @@ import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './v
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=3';
 import { matchVoiceLevel } from './voice-level.js?v=2';
-import { finishSantaVoice } from './santa-voice.js?v=3';
+import { finishSantaVoice } from './santa-voice.js?v=4';
 
 const body = document.body;
 const visit = document.getElementById('visit');
