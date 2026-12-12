@@ -60,6 +60,18 @@ test('avoid rushing the words on either side of a long pause, and retain the bre
   assert.ok(longest >= .10 * 24000 && longest < .26 * 24000);
   assert.ok(samples.length / 24000 > 1.72);
 });
+
+test('two mid-sentence breaths keep the words close to the greeting pace without a click at the end', () => {
+  const raw = clip(24000, 3.2, 95, .28);
+  const x = raw.getChannelData(0);
+  x.fill(0, 12000, 21600);
+  x.fill(0, 43200, 48720);
+  x.fill(.018, x.length - 240);
+  const result = process(raw, '因為牠的腳尖分成兩瓣呀。');
+  assert.ok(result.length / 24000 < 2.7);
+  assert.equal(result.getChannelData(0).at(-1), 0);
+  assert.ok(Math.abs(hz(result) - 95) < 20);
+});
 test('keep silence silent, keep soft final consonants, and avoid guessing the pace of non-Mandarin replies', () => {
   const quiet = process(clip(24000, 1, 0));
   assert.ok(quiet.getChannelData(0).every(x => x === 0));

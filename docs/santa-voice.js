@@ -14,7 +14,7 @@ function speechWindow(x, rate) {
     let power = 0;
     for (let j = i; j < limit; j++) power += x[j] * x[j];
     if (power > .002 ** 2 * frame) {
-      if (tail && i - tail > .24 * rate) gaps.push([tail, i]);
+      if (tail && i - tail > .18 * rate) gaps.push([tail, i]);
       tail = limit;
     }
     if (power > .009 ** 2 * frame) {
@@ -25,12 +25,12 @@ function speechWindow(x, rate) {
   return { start, end, tail, gaps };
 }
 
-// Remove only the quiet middle of a long pause. Keep 90 ms on either
+// Remove only the quiet middle of a long pause. Keep 67 ms on either
 // side, fading the splice to avoid a click or clipping a soft consonant.
 function shortenPauses(clip, gaps, rate) {
   if (!gaps.length) return clip;
   const out = clip.slice();
-  const pad = Math.round(.09 * rate);
+  const pad = Math.round(.067 * rate);
   const fade = Math.round(.006 * rate);
   let removed = 0;
   for (const [left, right] of gaps) {
@@ -149,11 +149,16 @@ export function finishSantaVoice(buffer, text, context) {
     const clip = shortenPauses(trimmed, gaps, rate);
     const spoken = span - (trimmed.length - clip.length) / rate;
     const pauses = Math.min(2, text.match(/[，、,；]/gu)?.length ?? 0);
-    const target = words / 5.05 + pauses * .08;
-    const seconds = clamp(target, spoken * .855, spoken * 1.13);
+    // Leave room for the retained breaths when targeting 5.05 audible
+    // syllables/sec. Never stretch an expressive sentence all the way to fit.
+    const target = words / 5.12 + pauses * .055;
+    const seconds = clamp(target, spoken * .8, spoken * 1.13);
     const length = clip.length + Math.round((seconds - spoken) * rate);
     samples = tempo(warmVoice(clip, rate, registerRatio(clip, rate)), rate, length);
   }
+  // Some replies have a tiny residual noise burst at the final PCM frame.
+  const fade = Math.min(samples.length, Math.round(rate * .014));
+  for (let i = 0; i < fade; i++) samples[samples.length - i - 1] *= i / fade;
   const result = context.createBuffer(1, samples.length, rate);
   result.getChannelData(0).set(samples);
   return matchVoiceLevel(result);
