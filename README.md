@@ -40,6 +40,14 @@
 
 ## 部署與啟用
 
+### 語音收音與回覆
+
+成人確認且瀏覽器允許收音後，網頁會保留正常的實體輸入。若輸入是 DeskIn 等虛擬裝置，才會嘗試切換到系統預設實體麥克風、唯一的內建陣列或唯一的實體輸入。選擇只在本次語音工作階段記憶，結束後不會更改系統或瀏覽器的偏好。
+
+語音清楚時，完整句的句尾等待約 0.4 至 0.56 秒。尚未說完、第一次開口的短句和信號較弱的情況保留較長時間。Worker 在 GPT 轉錄期間先設定 Cedar 聲線，通過輸入審核才送出問題，核對最後的逐字稿並通過輸出審核後才傳回語音。若只有文字，畫面會直接顯示回覆並提示如何繼續。
+
+### 發布
+
 - GitHub Pages 由 `main` 的 `/docs` 發布。語音 API 位於 [Cloudflare Worker](worker/worker.mjs)，使用綁定的 SQLite Durable Object 保留應用預算。
 - `OPEN_CHAT_ENABLED` 控制成人自由對話，`OPEN_CHAT_TRANSCRIPTION_ENABLED` 控制雲端轉錄，`OPEN_CHAT_REALTIME_ENABLED` 控制錄音端點的新語音回覆模型，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
 - 在 Worker 的 Secrets 增加獨立專案使用的 `OPENAI_API_KEY`。公開對話透過 Cloudflare 限制同一來源短時間內的請求量。

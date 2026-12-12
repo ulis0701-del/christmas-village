@@ -167,6 +167,57 @@ test('a microphone disconnected during permission does not start a silent record
   assert.equal(device.stops(), 1);
 });
 
+test('virtual input is released on switching, and the next turn prefers the same working microphone', async t => {
+  const device = setup(t);
+  const push = connectInput(t, device);
+  device.track.label = 'DeskIn(R) Virtual Audio Device';
+  const choices = [];
+  let realStops = 0;
+  navigator.mediaDevices.enumerateDevices = async () => [
+    {kind:'audioinput',deviceId:'virtual',label:device.track.label},
+    {kind:'audioinput',deviceId:'intel',label:'Microphone Array'},
+  ];
+  navigator.mediaDevices.getUserMedia = async ({audio}) => {
+    choices.push(audio.deviceId);
+    if (!audio.deviceId) return device.stream;
+    const mic = Object.assign(new EventTarget(), { label:'Microphone Array', readyState:'live', stop(){realStops++;} });
+    return { getTracks:()=>[mic], getAudioTracks:()=>[mic] };
+  };
+  for (let turn=0; turn<2; turn++) {
+    const control = new AbortController();
+    const pending = recordSpeech(device.context, control.signal);
+    await setImmediate();
+    push(25, .002);
+    const capture = await pending;
+    assert.equal(capture.inputKind, '內建麥克風');
+    control.abort();
+    assert.equal(await capture.result, null);
+  }
+  assert.deepEqual(choices, [undefined, {exact:'intel'}, {ideal:'intel'}]);
+  assert.equal(device.stops(), 1);
+  assert.equal(realStops, 2);
+});
+
+test('a late device switch cannot leave a real or virtual microphone running after stop', async t => {
+  const device = setup(t);
+  connectInput(t, device);
+  const replacement = Promise.withResolvers();
+  let realStops = 0;
+  device.track.label = 'DeskIn Virtual Audio';
+  navigator.mediaDevices.enumerateDevices = async () => [{kind:'audioinput',deviceId:'real',label:'Microphone Array'}];
+  navigator.mediaDevices.getUserMedia = async ({audio}) => audio.deviceId ? replacement.promise : device.stream;
+  const control = new AbortController();
+  const cancelled = assert.rejects(recordSpeech(device.context, control.signal), {name:'AbortError'});
+  await setImmediate();
+  control.abort();
+  await cancelled;
+  assert.equal(device.track.readyState, 'ended');
+  const mic = {readyState:'live',stop(){realStops++;}};
+  replacement.resolve({getTracks:()=>[mic], getAudioTracks:()=>[mic]});
+  await setImmediate();
+  assert.equal(realStops, 1);
+});
+
 test('near-simultaneous grant and cancellation release exactly one microphone', async (t) => {
   for (const grantFirst of [true, false]) {
     await t.test(grantFirst ? 'grant then cancel' : 'cancel then grant', async (scenario) => {

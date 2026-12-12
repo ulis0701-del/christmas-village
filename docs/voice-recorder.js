@@ -10,6 +10,53 @@ const LEAD_IN_SECONDS = .88;
 const STARTUP_LEAD_IN_SECONDS = .22;
 const CLOUD_TAIL_SECONDS = .3;
 const STREAM_BATCH_SECONDS = .12;
+const virtualInput = /DeskIn|Virtual Audio|VB-Audio|Stereo Mix|立體聲混音|CABLE Output/i;
+const selectedInputs = new WeakMap();
+
+export function preferredMicrophone(currentLabel, devices) {
+  if (!virtualInput.test(currentLabel)) return null;
+  const physical = devices.filter(d => d.kind === 'audioinput' && d.deviceId && d.label &&
+    d.deviceId !== 'communications' && !virtualInput.test(d.label));
+  const system = physical.find(d => d.deviceId === 'default');
+  if (system) return system.deviceId;
+  const arrays = physical.filter(d => /microphone array|麥克風陣列|內建麥克風|built.in mic/i.test(d.label));
+  if (arrays.length === 1) return arrays[0].deviceId;
+  return physical.length === 1 ? physical[0].deviceId : null;
+}
+
+// Only inspect labels after the browser has granted this session access.
+// Keep the working stream if opening the physical input fails.
+async function openInput(context, signal) {
+  const devices = navigator.mediaDevices;
+  const request = (deviceId) => devices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+      ...(deviceId ? { deviceId } : {}) }, video: false,
+  });
+  const release = (stream) => stream.getTracks().forEach(track => track.stop());
+  const initial = await request(selectedInputs.get(context));
+  const label = initial.getAudioTracks()[0]?.label;
+  if (signal.aborted || !virtualInput.test(label) || !devices.enumerateDevices) return initial;
+  selectedInputs.delete(context);
+  const cancel = () => release(initial);
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const id = preferredMicrophone(label, await devices.enumerateDevices());
+    if (!id || signal.aborted) return initial;
+    const alternative = await request({exact:id});
+    const track = alternative.getAudioTracks()[0];
+    if (signal.aborted || track?.readyState !== 'live' || virtualInput.test(track.label)) {
+      release(alternative);
+      return initial;
+    }
+    selectedInputs.set(context, { ideal:id });
+    release(initial);
+    return alternative;
+  } catch {
+    return initial;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
 
 export function createSpeechResampler(inputRate) {
   const ratio = inputRate / RECORD_RATE;
@@ -75,7 +122,7 @@ function warmMicrophone(rate) {
 }
 
 export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordinary', {
-  initialNoiseFloor = 0, allowOpeningPause = false,
+  initialNoiseFloor = 0, allowOpeningPause = false, fastEndpoint = false,
 } = {}) {
   const calibrationFrames = .16 * rate;
   const backgroundFrames = .32 * rate;
@@ -146,11 +193,20 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
       const heard = firstVoice >= 0;
       const quietFrames = frames - lastVoice;
       let pause = END_PAUSE_SECONDS.ordinary;
-      if (heard && quietFrames >= END_PAUSE_SECONDS.short * rate) {
+      if (heard && quietFrames >= (fastEndpoint ? .36 : END_PAUSE_SECONDS.short) * rate) {
         const ending = speechEnding();
         const voicedFrames = lastVoice - firstVoice;
         pause = END_PAUSE_SECONDS[ending] ?? pause;
         if (ending === 'question' && voicedFrames >= 3.2 * rate) pause = .78;
+        // In a clear recording, end a complete thought earlier. Keep the longer
+        // window for soft speakers, background noise and incomplete clauses.
+        if (fastEndpoint && voicePeak >= .014 && voicePeak > noiseFloor * 5 &&
+            level < Math.max(.0026, noiseFloor * 1.4) && ending !== 'continuation') {
+          if (ending === 'short') pause = .4;
+          else if (ending === 'question' && voicedFrames >= 1.1 * rate) pause = .46;
+          else if (voicedFrames >= 1.1 * rate) pause = .56;
+          else pause = .72;
+        }
         if (allowOpeningPause && ending !== 'short' && voicedFrames < 2.0 * rate) {
           pause = Math.max(pause, OPENING_PAUSE_SECONDS);
         }
@@ -190,9 +246,7 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   try {
     await waitWhileActive(worklet, signal);
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-    const permission = navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false,
-    }).then((opened) => {
+    const permission = openInput(context, signal).then((opened) => {
       // The permission prompt can resolve after the caller has left the room.
       if (signal.aborted) opened.getTracks().forEach((track) => track.stop());
       else stream = opened;
@@ -274,7 +328,9 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
       // Keep the sound at the listening cue, but do not use startup to start a turn.
       if (buffered - blocks[0].length >= inputRate * STARTUP_LEAD_IN_SECONDS) buffered -= blocks.shift().length;
       if (initialNoiseFloor === undefined) return;
-      speech = createSpeechWindow(inputRate, maxSeconds, speechEnding, { initialNoiseFloor, allowOpeningPause });
+      speech = createSpeechWindow(inputRate, maxSeconds, speechEnding, {
+        initialNoiseFloor, allowOpeningPause, fastEndpoint: keepSamples,
+      });
       clearTimeout(timer);
       timer = setTimeout(() => stop(), INITIAL_WAIT_SECONDS * 1000 + 300);
       resolveInput(true);
@@ -298,5 +354,8 @@ export async function recordSpeech(context, signal, maxSeconds = MAX_RECORD_SECO
   const ready = await inputReady;
   signal.throwIfAborted();
   if (!ready) throw new Error('microphone_lost');
-  return { result };
+  const label = audioTracks[0].label || '';
+  const inputKind = virtualInput.test(label) ? '虛擬麥克風' :
+    /microphone array|麥克風陣列|內建麥克風|built.in mic/i.test(label) ? '內建麥克風' : '麥克風';
+  return { result, inputKind };
 }

@@ -113,6 +113,20 @@ test('clear short follow-up questions can use the quick end of speech', () => {
   }
 });
 
+test('cloud turns with clear speech finish quickly, while unfinished clauses can continue', () => {
+  for (const [ending, span, tail] of [['ordinary', 4, .6], ['question', 3, .5], ['ordinary', 1.5, .6], ['short', .8, .44]]) {
+    const win = createSpeechWindow(RECORD_RATE, 18, () => ending, { fastEndpoint: true });
+    feed(win, span, .045);
+    assert.equal(feed(win, .32, .0003).done, false);
+    assert.equal(feed(win, tail - .32, .0003).done, true, ending);
+  }
+  for (const [ending, span, tail] of [['continuation', 3, 2.2], ['ordinary', 1.2, 1.16]]) {
+    const win = createSpeechWindow(RECORD_RATE, 18, () => ending, { fastEndpoint:true, allowOpeningPause:true });
+    feed(win, span, .045);
+    assert.equal(feed(win, tail, .0003).done, false);
+  }
+});
+
 test('an empty partial transcript uses a normal pause while GPT transcription starts', () => {
   const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(''));
   assert.equal(feed(window, .8, .018).heard, true);

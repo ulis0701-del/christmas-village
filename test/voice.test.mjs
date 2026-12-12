@@ -551,6 +551,31 @@ test('free chat can describe the fictional North Pole home without redacting the
   assert.equal(followUp.status, 200);
 });
 
+test('Santa can say his North Pole address aloud without allowing private addresses', async () => {
+  const question = '聖誕老公公你住哪裡？';
+  for (const replyText of ['我住在北極喔！', '我住在北極的小木屋裡。', '我住在北極路六號。', '我住在北極，電話是 0987654321。']) {
+    const app = setup({ openChat: true, replyText });
+    const answer = await app.request(OPEN_CHAT_PATH, { body: { question, history: [] } });
+    const { reply, audio } = await answer.json();
+    if (replyText.includes('路') || replyText.includes('電話')) {
+      assert.ok(!audio);
+      assert.doesNotMatch(reply, /路六號|0987654321/);
+    } else {
+      assert.ok(audio, replyText);
+      assert.equal(reply, replyText);
+      const next = await app.request(OPEN_CHAT_PATH, { body: { question: '那你會冷嗎？', history: [{question, reply}] } });
+      assert.equal(next.status, 200);
+    }
+  }
+});
+
+test('a coat follow-up stays with the reindeer rather than inventing a costume', async () => {
+  const app = setup({ openChat: true });
+  await app.request(OPEN_CHAT_PATH, { body: { question: '但是我看他沒穿衣服耶。',
+    history: [{question: '你的麋鹿在外面會不會冷？',reply:'牠有厚厚的冬毛。'}] } });
+  assert.match(app.fixture.chat().instructions, /冬毛.*外套/);
+});
+
 test('free questions and fixed topics reserve against the same budget', async () => {
   const app = setup({ openChat: true, total: APPLICATION_LIMIT - TURN_RESERVATION });
   const turns = await Promise.all([

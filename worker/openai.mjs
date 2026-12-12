@@ -1,5 +1,5 @@
 import { TOPIC_LABELS } from '../docs/voice-topics.js';
-import { OPEN_CHAT_REPLY_LIMIT, readOpenQuestion } from '../docs/open-chat-turn.js';
+import { OPEN_CHAT_REPLY_LIMIT, readSantaReply, santaHomeClause } from '../docs/open-chat-turn.js';
 import { prepareVoiceQuestion, resolveReindeerHomophone } from '../docs/voice-context.js';
 import { liveMessage, prepareLiveConnection, speakWithLive, TURN_RESERVATION } from './live.mjs';
 import { prepareRealtimeConnection, speakWithRealtime } from './realtime.mjs';
@@ -30,17 +30,18 @@ const SANTA_RULES = [
 ].join('\n');
 const OPEN_CONVERSATION_RULES = [
   SANTA_RULES,
-  '保持慈祥的低沉音色，用自然俐落的語速直接說重點，句尾不要拉長。',
+  '你正在北極木屋門口看著來訪的小萊姆。像含著笑意的爺爺，輕聲接話。可以偶爾說「呀」「呢」，不用每次都叫名字或笑。句尾自然收住。',
+  '有人提到剛剛看見的東西，就順著那個細節回答。聽到「可是」或「但是」時，回應他的疑惑，別照抄上一句，也別憑空添道具。有人問你住哪裡，說「我的木屋在北極呀！」。',
   '聽到「不對，我是說」等改口時，以最後的更正來回答。如果只換了一個人、動物或東西，保留原本想問的事。',
   '用前文理解「牠」、「那個」和口語同音字。若無法從前文判斷是誰或在說什麼，只問一句具體的澄清。對方簡短補充後，延續原題。',
   '訪客分享感受或經驗時，先簡短回應那件事，不要求改成問句。',
 ].join('\n');
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
-const REALTIME_REPLY = '用一句 6 到 12 字的短話答重點，說完就停。用孩子在家常聽的詞，直接說一個事實或一件正在聊的事。不要重說訪客的問句、改口或語助詞。需要提醒安全或澄清時，說一句短話。';
+const REALTIME_REPLY = '用一句簡短、完整的台灣口語，約 8 到 16 字。前半句直接回答，後半句可補一個孩子能想像的小細節。不要重複問句、客套或加旁白。';
 const LIVE_REPLY_LENGTH = '簡單問題用 4 到 7 字回答。故事用約 8 到 10 字。訪客要詳細說明或需要安全提醒才說長一點。';
 const CLARIFY_ANIMAL = '你說的是哪種動物呀？';
 const ANIMAL_REPLY = liveMessage('developer', `訪客還沒說是哪種動物。直接開口，只說這句話「${CLARIFY_ANIMAL}」`);
-const WHY_REPLY = liveMessage('developer', '訪客在追問你前一句話。說一個還沒說過的具體原因，約 7 到 10 字。說完立刻停。省去稱呼、語助詞和第二個解釋。若語境不清，只問一個簡短問題。');
+const WHY_REPLY = liveMessage('developer', '接著前一句，用親切的短話說出一個還沒說過的原因，像對面前的小朋友解釋。若語境不清，只問一個簡短問題。');
 const ANTLER_WHY_REPLY = liveMessage('developer', '訪客追問上一句鹿角脫落的原因。用約 8 到 12 字補一個還沒解釋的變化。若前面說季節影響荷爾蒙，就簡單說白天長短是換季訊號。說完就停，不猜測目的。');
 const DETAIL_REPLY = liveMessage('developer', '詳細回答時用一句完整的話，約 18 到 24 字。先說重點，再在同一句補一個具體細節。第一個句號就停。');
 const LEAD_REPLY = liveMessage('developer', '訪客已問完，現在直接回答。用一句 6 到 10 字說出最重要的答案。說完就停。');
@@ -83,7 +84,7 @@ export function cleanWords(value, maximum, { asSanta = false } = {}) {
     .replace(/(?:[+＋]?\p{Nd}[\s()（）\-–]*){6,}/gu, '［省略］')
     .replace(/(?:(我(?:的名字)?叫)|(我住在)|我的學校(?:叫|是))[^。！？\n，；,.!?;]+/gu, (_clause, name, home) => {
       // Replace the whole clause with a public story detail, with none of its original text.
-      if (asSanta && home) return '北極是我在故事裡的家';
+      if (asSanta && home) return _clause.replace(santaHomeClause, '') === '' ? _clause : '我的木屋在北極';
       if (asSanta && name) return '我是故事裡的聖誕老公公';
       return '［省略］';
     })
@@ -202,7 +203,7 @@ async function voiceTurn(send, {
   if (!transcript.trim()) return { cost, reply: fallback, audio: null, endSession: false };
 
   const cleaned = cleanWords(transcript, Infinity, { asSanta: true }).replace(/小莱姆/gu, GUEST);
-  const screened = readOpenQuestion(cleaned, limit);
+  const screened = readSantaReply(cleaned, limit);
   const reply = screened.error || cleaned.includes('［省略］') ? fallback : screened.text;
   const outputAt = performance.now();
   // A pending verdict can approve only the identical final transcript. If the
@@ -327,6 +328,12 @@ export async function runOpenConversation({
     input.push(liveMessage('user', detailed ? understood.replace(detailOpener, '') : understood));
     const rules = [OPEN_CONVERSATION_RULES];
     if (aboutAntlers) rules.push(ANTLER_FACTS);
+    const currentDeer = /[麋馴驯]鹿/u.test(understood);
+    const followUpDeer = lastTurn && /[麋馴驯]鹿/u.test(lastTurn.question + lastTurn.reply) &&
+      /牠|它|他|[這这那][隻只]|但是|可是/u.test(understood);
+    if ((currentDeer || followUpDeer) && /冷|暖|冬毛|衣服|外套|怕雪/u.test(understood)) {
+      rules.push('說的是拉雪橇的馴鹿。牠厚厚的冬毛就像一件暖外套，毛裡留住的空氣能保暖。若小朋友說沒看見衣服，可以接「對呀，牠的外套就是這身毛呀！」用自己的話接住這個觀察。');
+    }
     if (realtime) {
       if (reindeerTracks.test(understood) && trackShape.test(understood) && !explanationRequest.test(understood)) {
         rules.push(TRACK_SHAPE);

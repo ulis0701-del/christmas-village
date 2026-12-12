@@ -1,8 +1,8 @@
 import { fromBase64, wavFromSpeech } from './wav.js?v=10';
 import {
-  OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, OPEN_CHAT_REPLY_LIMIT, VOICE_TURN_ID_HEADER, readOpenQuestion,
-} from './open-chat-turn.js?v=13';
-import { recordSpeech } from './voice-recorder.js?v=18';
+  OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, VOICE_TURN_ID_HEADER, readOpenQuestion, readSantaReply,
+} from './open-chat-turn.js?v=14';
+import { recordSpeech } from './voice-recorder.js?v=19';
 import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=14';
 import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
@@ -56,8 +56,8 @@ const choosePrompt = '還想聊，點嘴巴或選一個問題。';
 const retryPrompt = '剛才沒聽清楚。可以再說一次。';
 const localVoiceError = '語音辨識暫時開不起來。可以點一個問題。';
 const micMessage = '麥克風沒開啟。可以點一個問題，或在瀏覽器允許麥克風後再試。';
-const replayPrompt = '聲音暫時沒播出。可以從更多選項重聽。';
-const silentReply = '這句暫時沒有聲音。你可以點一下繼續聊。';
+const replayPrompt = '可以從「更多選項」重聽剛才的回覆。';
+const textReply = '點一下麥克風就可以繼續聊。';
 const sessionEnded = '這次聊天先到這裡。';
 const genericError = '語音連線暫時中斷。可以再試一次。';
 const talkLabels = {
@@ -88,14 +88,14 @@ function hasAudio(response) {
   return typeof response?.audio === 'string' &&
     response.audio.length > 60 && response.audio.length <= VOICE_REPLY_AUDIO_LIMIT;
 }
-const playbackNotice = (response) => hasAudio(response) ? replayPrompt : silentReply;
+const playbackNotice = (response) => hasAudio(response) ? replayPrompt : textReply;
 
 function showCopy() {
   const message = status.textContent;
   const notice = phase === 'idle' && message && message !== initialPrompt && message !== choosePrompt;
   const showPreview = phase === 'waiting' && (voiceRoute === OPEN_ROUTE || captionsShown);
   status.classList.toggle('sr-only', !notice && !showPreview && message !== retryPrompt);
-  const needText = phase === 'idle' && [replayPrompt, silentReply, sessionEnded].includes(message);
+  const needText = phase === 'idle' && [replayPrompt, textReply, sessionEnded].includes(message);
   reply.classList.toggle('sr-only', !needText && !(captionsShown && phase === 'speaking'));
 }
 
@@ -413,7 +413,11 @@ async function say(response, signal, prepared) {
         node.connect(context.destination);
         return await new Promise((resolve) => {
           let ended = false;
-          const timer = setTimeout(() => stop(false), (buffer.duration + 3) * 1000);
+          let startsAt = context.currentTime;
+          // A delayed onended event is not a failed start. Check the actual
+          // audio clock before offering replay or rolling into the next turn.
+          const timer = setTimeout(() => stop(!signal.aborted && context.currentTime >= startsAt + buffer.duration),
+            (buffer.duration + 3) * 1000);
           function stop(played) {
             if (ended) return;
             ended = true;
@@ -427,9 +431,11 @@ async function say(response, signal, prepared) {
           }
           speaker = { node, stop: () => stop(false) };
           node.onended = () => stop(true);
-          let startsAt = context.currentTime;
           try { startsAt = mouthMotion.playBuffer(buffer, context); } catch { /* Audio can play on its own. */ }
-          try { node.start(startsAt); } catch { stop(false); }
+          try {
+            node.start(startsAt);
+            showPhase('speaking', '聖誕老公公正在說話');
+          } catch { stop(false); }
         });
       }
     } catch { /* Keep the reply available as text if Cedar audio cannot play. */ }
@@ -441,7 +447,6 @@ async function readReply(response, controller) {
   if (controller.signal.aborted || !inRoom) return false;
   lastReply = response;
   reply.textContent = response.reply;
-  if (hasAudio(response)) showPhase('speaking', '聖誕老公公正在說話');
   const spoken = await say(response, controller.signal);
   if (controller.signal.aborted || !inRoom) return false;
   if (response.endSession) {
@@ -476,7 +481,6 @@ async function readStreamReply(events, controller) {
         const audio = await buffer;
         if (!audio || !inRoom || signal.aborted) return;
         reply.textContent = part.reply;
-        showPhase('speaking', '聖誕老公公正在說話');
         if (await say(part, signal, audio)) playedParts.push(part);
       });
     }
@@ -558,6 +562,9 @@ async function listenForSpeech(context, signal, openChat) {
       showPhase('opening', '正在開啟麥克風…');
       const capture = await recordSpeech(context, signal, maxSeconds, streaming);
       if (signal.aborted) return null;
+      if (cloudTranscription && capture.inputKind) {
+        voiceNote.textContent = 'AI 語音 · 18+ · ' + capture.inputKind + ' · OpenAI 轉錄';
+      }
       showPhase('recording', attempt ? retryPrompt : '我在聽。說完停一下就好。');
       const recorded = await capture.result;
       if (signal.aborted || !recorded) return null;
@@ -647,7 +654,7 @@ async function doTurn({ topic: chosenTopic = null, automatic = false, retryAnswe
       return;
     }
     if (openChat) {
-      const safeReply = readOpenQuestion(response.reply, OPEN_CHAT_REPLY_LIMIT);
+      const safeReply = readSantaReply(response.reply);
       if (!safeReply.error && !response.endSession) {
         recentQuestions = [...recentQuestions, { question: turn.question, reply: safeReply.text }].slice(-OPEN_CHAT_HISTORY_TURNS);
       }

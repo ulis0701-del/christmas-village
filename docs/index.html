@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="holiday.css?v=1">
   <script type="module" src="assets/v13-village/framing.js?v=1"></script>
   <script src="assets/v13-village/renderer.js?v=2" defer onerror="document.documentElement.dataset.roadUnavailable='true'"></script>
-  <script src="visit-voice.js?v=33" type="module"></script>
+  <script src="visit-voice.js?v=34" type="module"></script>
   <style>
     body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
     body[data-village-full][data-visit-state="playing"] .road-canvas {
@@ -155,7 +155,7 @@
 
     <dialog id="voice-notice" aria-labelledby="voice-title" aria-describedby="voice-details">
       <h2 id="voice-title">和老公公聊天</h2>
-      <p id="voice-details">AI 語音聊天限滿 18 歲的成人使用。每句錄音會送交 OpenAI 轉錄，問題和最近三輪對話也會送出。回答後會繼續收音，按停止鍵即可結束。</p>
+      <p id="voice-details">AI 聊天限滿 18 歲使用。若選到虛擬麥克風，會優先改用可用的實體麥克風。錄音會交給 OpenAI 轉錄，問題和最近三輪對話也會送出。回答後會繼續收音，按停止鍵即可結束。</p>
       <form method="dialog">
         <button class="pill-btn" autofocus>先不聊天</button>
         <button type="button" class="pill-btn" id="voice-consent">我是成人，開啟麥克風</button>

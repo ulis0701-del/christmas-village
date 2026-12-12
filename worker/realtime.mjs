@@ -10,8 +10,78 @@ const MAX_OUTPUT_TOKENS = 640;
 const quietReply = (cost, extra) => ({ cost, transcript: '', audio: null, ...extra });
 
 export function prepareRealtimeConnection(send, { signal, onTiming }) {
-  return prepareLiveConnection(send, {
-    signal, onTiming, path: '/realtime?model=' + MODEL, timingName: 'realtime-connect',
+  const stop = new AbortController();
+  const lifetime = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const link = prepareLiveConnection(send, {
+    signal: lifetime, onTiming, path: '/realtime?model=' + MODEL, timingName: 'realtime-connect',
+  });
+  // Overlap the voice-only handshake with transcription. No user input or
+  // response request is sent until the caller finishes input moderation.
+  const ready = link.take().then(socket => socket ? configure(socket, lifetime, onTiming) : null);
+  let taken = false;
+  let closing;
+  return {
+    async take() {
+      const socket = await ready;
+      if (taken || !socket || lifetime.aborted || socket.readyState >= 2) return null;
+      taken = true;
+      return socket;
+    },
+    close() {
+      if (closing) return closing;
+      stop.abort();
+      closing = Promise.all([link.close(), ready.then(socket => {
+        if (socket && !taken) {
+          try { socket.close(1000, 'Unused voice session'); } catch { /* Closed upstream. */ }
+        }
+      })]);
+      return closing;
+    },
+  };
+}
+
+function configure(socket, signal, onTiming) {
+  const handshakeAt = performance.now();
+  return new Promise(resolve => {
+    const timer = setTimeout(fail, 6000);
+    function finish(ok) {
+      clearTimeout(timer);
+      socket.removeEventListener('message', receive);
+      socket.removeEventListener('error', fail);
+      socket.removeEventListener('close', fail);
+      signal.removeEventListener('abort', fail);
+      if (!ok) {
+        try { socket.close(1000, 'Voice setup cancelled'); } catch { /* Closed upstream. */ }
+      }
+      onTiming?.('realtime-configure', handshakeAt);
+      resolve(ok ? socket : null);
+    }
+    function fail() { finish(false); }
+    function receive(message) {
+      try {
+        const event = JSON.parse(message.data);
+        if (event.type === 'session.updated') finish(true);
+        else if (event.type === 'error') fail();
+      } catch { fail(); }
+    }
+    try {
+      socket.addEventListener('message', receive);
+      socket.addEventListener('error', fail);
+      socket.addEventListener('close', fail);
+      signal.addEventListener('abort', fail, { once:true });
+      socket.accept();
+      if (signal.aborted) return fail();
+      socket.send(JSON.stringify({
+        type: 'session.update',
+        session: {
+          type: 'realtime', output_modalities: ['audio'],
+          audio: {
+            input: { turn_detection: null },
+            output: { format: { type: 'audio/pcm', rate: SAMPLE_RATE }, voice: 'cedar', speed: 1.04 },
+          },
+        },
+      }));
+    } catch { fail(); }
   });
 }
 
@@ -47,7 +117,6 @@ export async function speakWithRealtime(send, {
   }
 
   return new Promise((resolve, reject) => {
-    const handshakeAt = performance.now();
     const pcm = new Uint8Array(MAX_PCM_BYTES);
     let written = 0;
     let startedAt;
@@ -82,7 +151,6 @@ export async function speakWithRealtime(send, {
     }
 
     function begin() {
-      onTiming?.('realtime-configure', handshakeAt);
       startedAt = performance.now();
       onBegin?.();
       socket.send(JSON.stringify({
@@ -147,7 +215,6 @@ export async function speakWithRealtime(send, {
       try {
         const event = JSON.parse(message.data);
         if (event.type === 'error') throw new Error('Realtime rejected voice request');
-        if (event.type === 'session.updated' && startedAt === undefined) return begin();
         if (startedAt === undefined) return;
         if (event.type === 'response.created' && responseId === undefined) {
           responseId = event.response?.id;
@@ -176,19 +243,8 @@ export async function speakWithRealtime(send, {
       socket.addEventListener('error', disconnected);
       socket.addEventListener('close', disconnected);
       signal?.addEventListener('abort', cancel, { once: true });
-      socket.accept();
       if (signal?.aborted) return cancel();
-      socket.send(JSON.stringify({
-        type: 'session.update',
-        session: {
-          type: 'realtime',
-          output_modalities: ['audio'],
-          audio: {
-            input: { turn_detection: null },
-            output: { format: { type: 'audio/pcm', rate: SAMPLE_RATE }, voice: 'cedar', speed: 1.04 },
-          },
-        },
-      }));
+      begin();
     } catch (error) {
       finish(error);
     }
