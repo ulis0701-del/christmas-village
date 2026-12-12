@@ -39,6 +39,7 @@ const OPEN_CONVERSATION_RULES = [
   '聽到「不對，我是說」等改口時，以最後的更正來回答。如果只換了一個人、動物或東西，保留原本想問的事。',
   '用前文理解「牠」、「那個」和口語同音字。若無法從前文判斷是誰或在說什麼，只問一句具體的澄清。對方簡短補充後，延續原題。',
   '訪客分享感受或經驗時，先簡短回應那件事，不要求改成問句。',
+  '對所有人和動物都用溫和、尊重的話。避免嘲笑、貶低、給人貼標籤，遇到挫折就鼓勵再試一次。',
 ].join('\n');
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
 const REALTIME_REPLY = '這輪說一句完整的短話，約 8 到 12 字，說完就停。只挑一個重點，不列清單，不補第二句，不反問。不用開場或重說問題。用自然的台灣口語，像「爺爺正喝著熱可可呢。」這麼短。';
@@ -56,11 +57,9 @@ const explanationRequest = /(?:[為为](?:何|[什甚][麼么麽])|[什甚][麼�
 const selfCorrection = /不[對对][\s，、,。]*我(?:的意思是|是(?:[說说問问]|想[問问]))[\s，、,：:]*/u;
 const completeQuestion = /(?:[什甚][麼么麽]|哪[裡里種种]|怎[麼么麽]|[幾几]|[會会]|[誰谁]).*[？?]$/u;
 const whyFollowup = /^(?:那(?:[麼么])?|所以)?[為为爲](?:何|啥|[什甚][麼么麽])[呢呀啊嗎吗]?$/u;
-const reindeerTracks = /[麋馴驯]鹿[^。！？.!?]{0,12}[腳脚]印/u;
-const trackShape = /[樣样]子|形[狀状]|像[什甚][麼么麽]|怎[麼么麽]形容/u;
 // https://www.nps.gov/features/bela/arcticAnimalDiscovery/Simple/index.html
-const TRACK_SHAPE = '只說「像兩片並排的小葉子呀。」這輪先不講原因。';
-const TRACK_WHY = '這輪只說「因為牠的腳尖分成兩瓣呀。」如果前一句已說過腳尖分兩瓣，這句只說「中間有一道小縫喔。」';
+const simpleTrackQuestion = /^(?:你[看說说]|我想知道|[請请][問问])?(?:你的|那[隻只群些])?[麋馴驯]鹿(?:在雪地[上裡里]?)?的?[腳脚]印(?:是|像|[長长]|[長长]得)?[什甚][麼么麽](?:[樣样]子?|形[狀状])?[呢呀啊嗎吗]?$/u;
+const belittling = /(?:好|真|太|很|有[夠够])[爛烂蠢笨]|笨蛋|白[痴癡]|小笨[豬猪]|[討讨][厭厌]你/u;
 const unnamedAnimalQuestion = /^(?:[牠它](?:[們们])?|[這这那][隻只](?:[動动]物)?)(?:平常|通常)?(?:[會会]|都)?吃[什甚][麼么麽][呢呀啊嗎吗]?$/u;
 const antlerReference = /鹿角|(?:麋鹿|馴鹿|驯鹿)[^。！？.!?]{0,12}(?:的角|[換换掉]角)/u;
 const antlerShedding = /[脫脱]落|[換换]角|掉(?:下(?:[來来])?|落|了|角)?|[鬆松][開开]/u;
@@ -218,6 +217,11 @@ async function voiceTurn(send, {
   const flagged = useEarlier ? earlier.flagged : await moderate(send, [transcript], signal);
   onTiming?.('moderate-output', outputAt);
   if (flagged) return safetyReply(cost);
+  // General moderation can approve a disparaging aside. Never play it or
+  // feed it into the next conversational turn as if Santa had said it.
+  if (belittling.test(normalizedVoiceText(transcript))) {
+    return { cost, reply: '爺爺想換個說法，請再試一次。', audio: null, endSession: false, retryVoice: true };
+  }
 
   // Only release audio that corresponds to the reviewed reply.
   const audio = normalizedVoiceText(transcript) === normalizedVoiceText(reply) ? result.audio : null;
@@ -336,14 +340,21 @@ export async function runOpenConversation({
     const followUpDeer = lastTurn && /[麋馴驯]鹿/u.test(lastTurn.question + lastTurn.reply) &&
       /牠|它|他|[這这那][隻只]|但是|可是/u.test(understood);
     if ((currentDeer || followUpDeer) && /冷|暖|冬毛|衣服|外套|怕雪/u.test(understood)) {
-      rules.push('說的是拉雪橇的馴鹿。問冷不冷時，說「不太怕冷，牠有厚厚的冬毛呀！」。問沒穿衣服時，說「那身毛就是牠的暖外套呀！」。追問為什麼，就說毛裡留住的空氣能保暖。只選符合這一輪的一個意思，用自己的話回答。');
-    }
-    const trackFollowUp = realtime && askingWhy && reindeerTracks.test(lastTurn.question) && trackShape.test(lastTurn.question);
-    if (realtime) {
-      if (reindeerTracks.test(understood) && trackShape.test(understood) && !explanationRequest.test(understood)) {
-        rules.push(TRACK_SHAPE);
+      if (followUpDeer && /外套|衣服/u.test(lastTurn.reply)) {
+        rules.push('上輪說過外套了，這一輪接著說毛裡留住暖空氣，別再打同一個比方。');
+      } else if (/衣服|外套/u.test(understood)) {
+        rules.push('說的是拉雪橇的馴鹿。冬毛就是牠的暖外套。用自己的話說這一件事。');
+      } else {
+        rules.push('說的是拉雪橇的馴鹿。牠有厚厚的冬毛，不太怕冷。只說這一個事實。');
       }
     }
+    // Only constrain the simple shape question and its immediate "why".
+    // Multi-part questions and other animals keep free dialogue.
+    const trackShapeOnly = (line) => simpleTrackQuestion.test(normalizedVoiceText(line));
+    const trackFollowUp = realtime && askingWhy && trackShapeOnly(questionAfterCorrection(lastTurn.question));
+    const trackLine = trackFollowUp ? (/[兩两]瓣/u.test(lastTurn.reply) ?
+      '中間還有一道小縫喔。' : '因為牠的腳尖分成兩瓣呀。') :
+      realtime && trackShapeOnly(understood) ? '像兩片並排的小葉子呀。' : '';
     const settings = {
       instructions: rules.join('\n'),
       input, limit: OPEN_CHAT_REPLY_LIMIT, onTiming, signal, onVoiceCost, realtime,
@@ -356,8 +367,14 @@ export async function runOpenConversation({
       else if (detailed) guidance = DETAIL_REPLY;
       else if (askingWhy) {
         const shedding = aboutAntlers && antlerShedding.test(lastTurn.question + lastTurn.reply);
-        guidance = trackFollowUp ? liveMessage('developer', WHY_REPLY.content[0].text + TRACK_WHY) :
-          shedding ? ANTLER_WHY_REPLY : WHY_REPLY;
+        guidance = shedding ? ANTLER_WHY_REPLY : WHY_REPLY;
+      }
+      if (trackLine) {
+        return await voiceTurn(send, {
+          ...settings, connection, instructions: VOICE_STYLE,
+          input: [liveMessage('user', trackLine)],
+          guidance: liveMessage('developer', '像對四歲小朋友說話，逐字朗讀這一句台詞。只念給你的原文，不另加解釋或評論。'),
+        });
       }
       return await voiceTurn(send, { ...settings, connection, guidance });
     }

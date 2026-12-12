@@ -563,6 +563,18 @@ test('free chat can describe the fictional North Pole home without redacting the
   assert.equal(followUp.status, 200);
 });
 
+test('belittling language does not reach playback even when the general moderator passes it', async () => {
+  for (const replyText of ['牠的腳掌薄薄，爪子分開，好爛呀。', '你好笨！', '好，烂呀！']) {
+    const app = setup({ openChat:true, replyText });
+    const response = await app.request(OPEN_CHAT_PATH, {body:{question:'那為什麼呢？', history:[]}});
+    const data = await response.json();
+    assert.equal(data.audio, null);
+    assert.notEqual(data.reply, replyText);
+    assert.equal(data.endSession, false);
+    assert.ok(app.book.budget.get('total') > 0);
+  }
+});
+
 test('Santa can say his North Pole address aloud without allowing private addresses', async () => {
   const question = '聖誕老公公你住哪裡？';
   for (const replyText of ['我住在北極喔！', '我住在北極的小木屋裡。', '我住在北極路六號。', '我住在北極，電話是 0987654321。']) {

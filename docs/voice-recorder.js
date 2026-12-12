@@ -4,7 +4,7 @@ const worklets = new WeakMap();
 const MICROPHONE_READY_TIMEOUT_MS = 2_200;
 const MIN_INPUT_LEVEL = .0002;
 const INITIAL_WAIT_SECONDS = 7;
-const END_PAUSE_SECONDS = { short: .52, question: .92, ordinary: .98, continuation: 2.3 };
+const END_PAUSE_SECONDS = { short: .52, question: .92, ordinary: .98, detail: 1.05, continuation: 2.3 };
 const OPENING_PAUSE_SECONDS = 1.28;
 const LEAD_IN_SECONDS = .88;
 const STARTUP_LEAD_IN_SECONDS = .22;
@@ -209,11 +209,15 @@ export function createSpeechWindow(rate, maxSeconds, speechEnding = () => 'ordin
         // In a clear recording, end a complete thought earlier. Keep the longer
         // window for soft speakers, background noise and incomplete clauses.
         if (fastEndpoint && voicePeak >= .014 && voicePeak > noiseFloor * 5 &&
-            level < Math.max(.0026, noiseFloor * 1.4) && ending !== 'continuation') {
+            level < Math.max(.0026, noiseFloor * 1.4) && ending !== 'continuation' && ending !== 'detail') {
           if (ending === 'short') pause = .4;
           else if (ending === 'question' && voicedFrames >= 1.1 * rate) pause = .46;
           else if (voicedFrames >= 1.1 * rate) pause = .56;
           else pause = .72;
+          // Allow a second clause after a short lead-in when the local
+          // recognizer is still loading or has only heard a question particle.
+          if ((ending === 'pending' || ending === 'question') &&
+              voicedFrames >= 1.3 * rate && voicedFrames <= 2.15 * rate) pause = .92;
         }
         if (allowOpeningPause && ending !== 'short' && voicedFrames < 2.0 * rate) {
           pause = Math.max(pause, OPENING_PAUSE_SECONDS);

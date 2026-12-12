@@ -8,17 +8,40 @@ const clamp = (x, min, max) => Math.min(max, Math.max(min, x));
 function speechWindow(x, rate) {
   const frame = Math.round(rate / 100);
   let start = x.length, end = 0, tail = 0;
+  const gaps = [];
   for (let i = 0; i < x.length; i += frame) {
     const limit = Math.min(i + frame, x.length);
     let power = 0;
     for (let j = i; j < limit; j++) power += x[j] * x[j];
-    if (power > .002 ** 2 * frame) tail = limit;
+    if (power > .002 ** 2 * frame) {
+      if (tail && i - tail > .24 * rate) gaps.push([tail, i]);
+      tail = limit;
+    }
     if (power > .009 ** 2 * frame) {
       start = Math.min(start, i);
       end = limit;
     }
   }
-  return { start, end, tail };
+  return { start, end, tail, gaps };
+}
+
+// Remove only the quiet middle of a long pause. Keep 90 ms on either
+// side, fading the splice to avoid a click or clipping a soft consonant.
+function shortenPauses(clip, gaps, rate) {
+  if (!gaps.length) return clip;
+  const out = clip.slice();
+  const pad = Math.round(.09 * rate);
+  const fade = Math.round(.006 * rate);
+  let removed = 0;
+  for (const [left, right] of gaps) {
+    const cut = left + pad, resume = right - pad;
+    for (let i = 0; i < fade; i++) {
+      out[cut - removed + i] = clip[cut+i] * (1 - i/fade) + clip[resume+i] * (i/fade);
+    }
+    removed += resume - cut;
+    out.set(clip.subarray(resume + fade), resume + fade - removed);
+  }
+  return out.subarray(0, clip.length - removed);
 }
 
 // A short autocorrelation at ~4 kHz is enough for a conservative register
@@ -53,7 +76,7 @@ function registerRatio(x, rate) {
   if (pitches.length < 7) return 1;
   pitches.sort((a, b) => a - b);
   const median = pitches[Math.floor(pitches.length / 2)];
-  return clamp(1 - (median - 96) * .005, .925, 1);
+  return clamp((95 / median) ** .64, .875, 1);
 }
 
 // Match the warmer balance of the recording. Keep the upper band audible for
@@ -113,7 +136,7 @@ export function finishSantaVoice(buffer, text, context) {
     return matchVoiceLevel(buffer);
   }
   const x = buffer.getChannelData(0);
-  const { start, end, tail } = speechWindow(x, rate);
+  const { start, end, tail, gaps } = speechWindow(x, rate);
   const span = (end - start) / rate;
   if (span <= 0) return matchVoiceLevel(buffer);
   // Keep the same EQ for a short exclamation or a number, but don't infer
@@ -122,11 +145,13 @@ export function finishSantaVoice(buffer, text, context) {
   if (span < .55 || words < 4 || /[\p{Number}a-z]/iu.test(text) || words / span < 2.8 || words / span > 7.5) {
     samples = warmVoice(x, rate, 1);
   } else {
-    const clip = x.subarray(0, tail + Math.round(.17 * rate));
+    const trimmed = x.subarray(0, tail + Math.round(.17 * rate));
+    const clip = shortenPauses(trimmed, gaps, rate);
+    const spoken = span - (trimmed.length - clip.length) / rate;
     const pauses = Math.min(2, text.match(/[，、,；]/gu)?.length ?? 0);
-    const target = words / 5.05 + pauses * .12;
-    const seconds = clamp(target, span * .88, span * 1.13);
-    const length = clip.length + Math.round((seconds - span) * rate);
+    const target = words / 5.05 + pauses * .08;
+    const seconds = clamp(target, spoken * .855, spoken * 1.13);
+    const length = clip.length + Math.round((seconds - spoken) * rate);
     samples = tempo(warmVoice(clip, rate, registerRatio(clip, rate)), rate, length);
   }
   const result = context.createBuffer(1, samples.length, rate);

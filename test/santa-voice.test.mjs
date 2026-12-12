@@ -47,6 +47,19 @@ test('high registers settle gently without flattening the whole voice, replay is
   assert.deepEqual(process(raw).getChannelData(0), out.getChannelData(0));
   assert.deepEqual(raw.getChannelData(0), before);
 });
+
+test('avoid rushing the words on either side of a long pause, and retain the breath', () => {
+  const two = clip(24000, 2.2, 95);
+  two.getChannelData(0).fill(0, 19200, 33600);
+  const samples = process(two, '我的木屋，在北極呀。').getChannelData(0);
+  let silence = 0, longest = 0;
+  for (let i = 100; i < samples.length - 4800; i++) {
+    silence = Math.abs(samples[i]) < .0005 ? silence + 1 : 0;
+    longest = Math.max(longest, silence);
+  }
+  assert.ok(longest >= .10 * 24000 && longest < .26 * 24000);
+  assert.ok(samples.length / 24000 > 1.72);
+});
 test('keep silence silent, keep soft final consonants, and avoid guessing the pace of non-Mandarin replies', () => {
   const quiet = process(clip(24000, 1, 0));
   assert.ok(quiet.getChannelData(0).every(x => x === 0));

@@ -2,14 +2,14 @@ import { fromBase64, wavFromSpeech } from './wav.js?v=10';
 import {
   OPEN_CHAT_CAPTURE_SECONDS, OPEN_CHAT_HISTORY_TURNS, VOICE_TURN_ID_HEADER, readOpenQuestion, readSantaReply,
 } from './open-chat-turn.js?v=14';
-import { recordSpeech } from './voice-recorder.js?v=20';
-import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=14';
-import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=4';
+import { recordSpeech } from './voice-recorder.js?v=21';
+import { createQuestionListener, createTopicListener } from './voice-topic-listener.js?v=15';
+import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=5';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=3';
 import { matchVoiceLevel } from './voice-level.js?v=2';
-import { finishSantaVoice } from './santa-voice.js?v=1';
+import { finishSantaVoice } from './santa-voice.js?v=2';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -563,7 +563,7 @@ async function listenForSpeech(context, signal, openChat) {
           if (listener) listener.append(samples);
           else if (loading && loading === speechListener) earlierSamples.push(samples);
         },
-        speechEnding: () => listener?.ending() ?? 'ordinary',
+        speechEnding: () => listener?.ending() ?? 'pending',
         keepSamples: useCloud,
         allowOpeningPause: recentQuestions.length === 0,
       } : undefined;

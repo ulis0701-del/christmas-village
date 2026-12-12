@@ -1,6 +1,6 @@
 import { heardTopic } from './voice-keywords.js?v=6';
-import { speechEnding } from './voice-context.js?v=4';
-export { speechEnding, hasUsableVoiceText } from './voice-context.js?v=4';
+import { speechEnding } from './voice-context.js?v=5';
+export { speechEnding, hasUsableVoiceText } from './voice-context.js?v=5';
 
 export function repairStoryWords(text) {
   return text.replace(/小[莱來来]姆/gu, '小萊姆')
@@ -78,7 +78,7 @@ function createListener(url, loadTimeout, decodeTimeout, result, streaming = fal
     ...listener,
     get prepared() { return listener.prepared; },
     append(samples) { send({ type: 'append', samples, utterance }, [samples.buffer]); },
-    ending() { return speechEnding(draft); },
+    ending() { return draft ? speechEnding(draft) : 'pending'; },
     async finish() { return result(await request({ type: 'finish' }, decodeTimeout)); },
     reset() {
       draft = '';

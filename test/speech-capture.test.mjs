@@ -127,6 +127,19 @@ test('cloud turns with clear speech finish quickly, while unfinished clauses can
   }
 });
 
+test('a request for detail can be followed by the subject after a natural question pause', () => {
+  for (const phrase of ['可以多说一点吗', '請你再多說一點', '可以講詳細一點嗎']) {
+    assert.equal(hasUsableVoiceText(phrase), true);
+    let draft = phrase;
+    const win = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(draft), { fastEndpoint: true });
+    feed(win, 1.7, .045);
+    assert.equal(feed(win, .84, 0).done, false, phrase);
+    draft += '雪橇怎麼裝禮物';
+    feed(win, 2, .04);
+    assert.equal(feed(win, .6, 0).done, true);
+  }
+});
+
 test('an empty partial transcript uses a normal pause while GPT transcription starts', () => {
   const window = createSpeechWindow(RECORD_RATE, 18, () => speechEnding(''));
   assert.equal(feed(window, .8, .018).heard, true);

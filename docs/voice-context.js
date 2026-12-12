@@ -27,6 +27,7 @@ const questionIntro = /^我有一?[個个]?[問问](?:[題题](?:想[問问]你?
 const requestIntro = /^(?:我)?想(?:要)?(?:(?:[請请])?[問问](?:你|一下|一[個个][問问][題题])?|(?:跟你)?[說说講讲聽听](?:一下|一[個个段則则件])?)?$/u;
 const correctionEnding = /(?:不[對对]|[應应][該该][說说]|我的意思是|我是(?:想[問问]|[問问說说]))$/u;
 const shortFollowUp = /^(?:那(?:[麼么])?)?(?:[為为][什甚][麼么麽]|[幾几][隻只])[呢呀啊]$/u;
+const detailOpening = /^(?:[請请]你?|你)?(?:可以|能不能|可不可以)?(?:再)?(?:多[說说講讲]|[講讲說说]?[詳详][細细])(?:[一1]?[點点兒儿])?(?:[嗎吗呢呀啊])?$/u;
 
 function hasPendingContinuation(line) {
   if (!line) return false;
@@ -39,6 +40,8 @@ export function speechEnding(draft) {
   const line = draft.normalize('NFKC').replace(/[\p{P}\p{Z}\s]/gu, '');
   if (hasPendingContinuation(line)) return 'continuation';
   if (shortFollowUp.test(line)) return 'short';
+  // A complete request on its own, but often followed by a second clause.
+  if (detailOpening.test(line.replace(address, ''))) return 'detail';
   if (line.length >= 5 && /(?:[嗎吗呢]|[吃喝](?:什|甚)[麼么麽]|怎[麼么麽][辦办]|哪[裡里]|[誰谁]來)$/u.test(line)) {
     return 'question';
   }

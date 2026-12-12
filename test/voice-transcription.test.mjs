@@ -307,10 +307,12 @@ test('an incomplete recording asks the browser to keep listening and never start
   assert.equal(app.total(), COST);
 });
 
-test('the spoken turn waits for completion and review before releasing the same warm grandpa voice', { timeout: 3000 }, async () => {
-  const speech = '因為牠的腳有兩瓣。';
+for (const tracks of [false, true]) test('reviewed Realtime follow-up keeps grandpa’s voice for ' +
+  (tracks ? 'a corrected reindeer track question' : 'a free conversation'), { timeout: 3000 }, async () => {
+  const speech = tracks ? '因為牠的腳尖分成兩瓣呀。' : '雪花裡有好多小冰晶呀。';
   const question = '為什麼呢？';
-  const previous = [{ question: '雪橇可以飛嗎？不對，我是說，麋鹿腳印長什麼樣子？', reply: '像兩個小月亮。' }];
+  const previous = tracks ? [{ question: '雪橇可以飛嗎？不對，我是說，麋鹿腳印長什麼樣子？', reply: '像兩個小月亮。' }] :
+    [{ question: '雪橇可以飛嗎？不對，我是說，白雪看起來為什麼會亮？', reply: '它會把陽光反射出來。' }];
   const finished = Promise.withResolvers();
   const heard = Promise.withResolvers();
   const review = Promise.withResolvers();
@@ -380,10 +382,14 @@ test('the spoken turn waits for completion and review before releasing the same 
   assert.match(create.response.instructions, /每秒.*五個字/u);
   assert.equal(create.response.reasoning.effort, 'minimal');
   assert.match(create.response.instructions, /四歲.*小朋友/u);
-  assert.match(create.response.instructions, /開口就說答案，第一句避開「故事裡」/u);
-  assert.match(create.response.instructions, /腳尖分成兩瓣.*小縫/u);
-  assert.match(create.response.instructions, /前一句.*8 到 12 字.*不重複/u);
-  assert.deepEqual(create.response.input.map((item) => item.content[0].text),
-    ['麋鹿腳印長什麼樣子？', previous[0].reply, question]);
+  const sent = create.response.input.map((item) => item.content[0].text);
+  if (tracks) {
+    assert.match(create.response.instructions, /逐字朗讀/u);
+    assert.deepEqual(sent, [speech]);
+  } else {
+    assert.match(create.response.instructions, /開口就說答案，第一句避開「故事裡」/u);
+    assert.match(create.response.instructions, /前一句.*8 到 12 字.*不重複/u);
+    assert.deepEqual(sent, ['白雪看起來為什麼會亮？', previous[0].reply, question]);
+  }
   assert.equal(app.total(), COST + 864);
 });
