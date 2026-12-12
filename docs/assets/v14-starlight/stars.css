@@ -1,0 +1,99 @@
+/* The taller projection exposes real sky above the roof and the path underfoot.
+   The door and its matched film keep the original cinematic aperture. */
+[data-starlight] .scene-frame {background:transparent;box-shadow:none}
+[data-starlight] .stage {isolation:isolate}
+[data-starlight] .stage::after {
+  content:"";position:absolute;inset:0;z-index:3;pointer-events:none;
+  background:radial-gradient(ellipse 75% 79% at 50% 54%,transparent 50%,#08143232 85%,#0508237a);
+}
+@media(max-aspect-ratio:16/9){
+  [data-starlight][data-trail-camera] .scene-frame {height:100vh;height:100dvh}
+}
+@media(min-aspect-ratio:16/9){
+  [data-starlight][data-trail-camera] .scene-frame {width:100vw}
+}
+#trail-wish,#sky-lights,#trail-magic{position:absolute;z-index:7;pointer-events:none;user-select:none}
+#sky-lights{
+  top:max(0px,env(safe-area-inset-top));height:44px;left:50%;transform:translateX(-50%);
+  display:flex;justify-content:space-evenly;align-items:start;
+  width:clamp(190px,22vw,285px);filter:drop-shadow(0 2px 3px #131321e0);
+}
+#sky-lights::before{
+  content:"";position:absolute;top:-13px;left:0;width:100%;height:33px;
+  border-bottom:1.5px solid #efc472ad;border-radius:0 0 52% 52%;
+}
+#sky-lights i{
+  position:relative;margin-top:calc(7px + var(--drop));width:clamp(16px,1.58vw,21px);aspect-ratio:1;
+}
+#sky-lights i::before,#trail-wish i::before,.wish-flight{
+  content:"";display:block;width:100%;height:100%;
+  clip-path:polygon(50% 0,65% 32%,100% 37%,75% 62%,81% 98%,50% 80%,19% 98%,25% 62%,0 37%,35% 32%);
+  background:linear-gradient(125deg,#fffad2 23%,#ffc047 52%,#ffdb58 63%,#fff6ad);
+}
+#sky-lights i:not(.found)::before{
+  background:linear-gradient(#f4fcff,#88a6c8);opacity:.83;
+}
+#sky-lights i:not(.found)::after{
+  content:"";position:absolute;inset:3px 3px 2px;background:#253550;
+  clip-path:polygon(50% 0,65% 32%,100% 37%,75% 62%,81% 98%,50% 80%,19% 98%,25% 62%,0 37%,35% 32%);
+}
+#sky-lights i.found,#trail-wish i,.wish-flight{
+  filter:drop-shadow(0 0 2px #fff4ac) drop-shadow(0 0 7px #ffab1f);
+}
+#sky-lights .found{animation:kick .72s ease-out}
+#sky-lights.all-lit i{filter:drop-shadow(0 0 3px #ffcf62) drop-shadow(0 0 11px #ff9511)}
+#trail-wish{
+  padding:0;margin:0;border:0;border-radius:0;background:none;pointer-events:auto;
+  cursor:pointer;touch-action:manipulation;appearance:none;
+}
+#trail-wish:focus-visible{outline:2px dashed #ffde87;outline-offset:-4px}
+#trail-wish i{
+  position:absolute;display:block;pointer-events:none;width:clamp(27px,3.1vw,43px);aspect-ratio:1;
+  transform:translate(-50%,-50%);animation:hover-star 2.8s ease-in-out infinite;
+}
+#trail-wish.found i{opacity:0;transition:opacity .22s}
+#trail-wish i::after,.boot-glint,.twinkle{
+  content:"";position:absolute;background:#fff9cd;
+  clip-path:polygon(50% 0,60% 37%,100% 50%,60% 62%,50% 100%,40% 62%,0 50%,40% 37%);
+}
+#trail-wish i::after{inset:15% 8% 53% 60%;background:white;animation:kick 2.8s ease-in infinite}
+#trail-magic{inset:0;overflow:hidden}
+#trail-magic .twinkle{width:17px;height:17px;margin:-8px}
+#trail-magic .wish-flight{position:absolute;margin:-16px;width:32px;height:32px}
+#trail-magic .boot-glint{
+  width:clamp(15px,1.8vw,24px);aspect-ratio:1;margin:-.5em;opacity:.55;
+  animation:glint 3.8s var(--delay) ease-out infinite;
+}
+[data-starlight] .footprint-hint{border-color:#fff0b0;box-shadow:0 0 22px #ffc360b3}
+[data-starlight] #reset-road{
+  background:#132639c2;border-color:#fce6b16b;box-shadow:0 3px 16px #1423363d;
+}
+[data-starlight][data-road-state="door"] #reset-road{
+  background:#39211cbb;
+}
+[data-starlight][data-road-state="door"] .door-hit::before{
+  content:"";position:absolute;top:41%;right:7%;width:27%;aspect-ratio:1;border-radius:50%;
+  box-shadow:0 0 17px #ffcb64,inset 0 0 17px #ffcb64;border:2px solid #ffe693;
+  animation:knock-guide 2.8s ease-out infinite;
+}
+body:not([data-visit-state="exterior"]) :is(#trail-wish,#sky-lights,#trail-magic),
+body:not([data-view="tour"]) :is(#trail-wish,#sky-lights,#trail-magic),
+body:not([data-visit-state="exterior"]) .stage::after,
+body[data-road-state="door"] .stage::after{display:none}
+@keyframes kick{0%{transform:scale(.7) rotate(-10deg)}55%{transform:scale(1.44) rotate(8deg)}100%{transform:none}}
+@keyframes hover-star{
+  0%,100%{transform:translate(-50%,-50%) rotate(-8deg)}
+  50%{transform:translate(-50%,-65%) rotate(6deg) scale(1.06)}
+}
+@keyframes glint{
+  0%,100%{opacity:.48;transform:scale(.44)}
+  14%{opacity:1;transform:translateY(-5px) scale(1.04) rotate(13deg)}
+  32%{opacity:0;transform:translateY(-17px) scale(.72) rotate(82deg)}
+  38%{opacity:0;transform:scale(.32)}
+}
+@keyframes knock-guide{0%{opacity:0;transform:scale(.65)}26%{opacity:.84}77%,100%{opacity:0;transform:scale(1.38)}}
+@media (prefers-reduced-motion: reduce){
+  #trail-wish i,#trail-wish i::after,#sky-lights .found,#trail-magic .boot-glint,
+  [data-starlight][data-road-state="door"] .door-hit::before{animation:none}
+  #trail-magic .boot-glint{opacity:.66}
+}

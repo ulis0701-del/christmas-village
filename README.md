@@ -2,6 +2,10 @@
 
 從村口沿著六段雪地腳印走到木屋，敲門就會聽到聖誕老公公的祝福。屋內可以按「再聽一次」，也可以回村口重走。
 
+第十四版「星光雪路」在六段雪路上放了六個小驚喜。點一下金星或旁邊的雪人、禮物、信封、雪兔、知更鳥和聖誕樹，看看它們會怎麼回應。只跟著腳印走也會點亮全部的星星。走到木屋時，星星會飛向門環。按「回村口」就能重新開始。
+
+手機和平板直向時能看到屋頂上的星空和腳下的雪地，敲門後會接回原來的祝福影片。[開啟第十三版](https://ulis0701-del.github.io/christmas-village/santa-v13.html)
+
 [開啟聖誕村](https://ulis0701-del.github.io/christmas-village/) · [開啟第十二版](https://ulis0701-del.github.io/christmas-village/santa-v12.html) · [開啟第十一版](https://ulis0701-del.github.io/christmas-village/santa-v11.html) · [開啟第十版](https://ulis0701-del.github.io/christmas-village/santa-v10.html) · [開啟第九版](https://ulis0701-del.github.io/christmas-village/santa-v9.html)
 
 第十三版重新雕出靴印的腳跟、足弓和前掌，並調整沿路松林、木屋、窗光與雪橇棚的材質。屋內以原有招手及祝福影格調整膚色、紅絨布與白毛邊。手機直向可以更近看老公公，也能在畫面下方打開聊天選項。[十五處精修與同鏡位對照](https://ulis0701-del.github.io/christmas-village/preview/v13/)
