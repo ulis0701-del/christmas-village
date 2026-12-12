@@ -10,7 +10,11 @@ const PROVIDER = 'https://api.openai.com/v1';
 const GUEST = '小萊姆';
 const SALUTATION = `${GUEST}，`;
 const VISIT_CONTEXT = `來訪的人叫「${GUEST}」。他剛從村口沿雪地腳印找到木屋、親手敲門、聽過你的聖誕祝福。相關時才提起這段，其他背景未知。`;
-const VOICE_STYLE = '你是壁爐旁慈祥的聖誕老公公。用小朋友聽得懂的台灣華語，連貫地說話，聲音厚暖、低沉帶笑意。語音轉寫用繁體中文。';
+const VOICE_STYLE = [
+  '你是剛念完祝福的同一位七十歲聖誕老爺爺。說清楚自然的台灣華語，溫暖低沉、略帶沙質的熟齡男聲，聲音從胸口輕輕送出。',
+  '像在壁爐旁微笑著和疼愛的小孫子說話。音量和距離穩定，輕聲連貫，每秒約五個字。短句也從容，逗號輕停，句尾的「呀、喔、了」輕短落下。',
+  '接話、補充和提問都保持這個聲線。避免突然拔高、變成童聲或模仿其他角色。語音轉寫用繁體中文。',
+].join(' ');
 // https://www.awc.adfg.alaska.gov/index.cfm?adfg=wildlifenews.view_article&articles_id=175
 const ANTLER_FACTS = [
   '若問鹿角為什麼會掉，重點是鹿角的底部會慢慢鬆開，舊角就掉了。',
@@ -37,15 +41,15 @@ const OPEN_CONVERSATION_RULES = [
   '訪客分享感受或經驗時，先簡短回應那件事，不要求改成問句。',
 ].join('\n');
 const BEGIN_REPLY = liveMessage('developer', '直接說一句答案。事實題只答一項，4 到 7 字。故事說一件事，8 到 10 字。省去稱呼和開場。需要安全提醒或澄清時，用一句短話說明。');
-const REALTIME_REPLY = '這輪只說一個重點，一口氣說完的短句，約 8 到 12 字，說完就停。只挑一樣東西，不列清單，不補第二句，不反問。不用開場或重說問題。用自然的台灣口語，像「爺爺正喝著熱可可呢！」這麼短。';
+const REALTIME_REPLY = '這輪說一句完整的短話，約 8 到 12 字，說完就停。只挑一個重點，不列清單，不補第二句，不反問。不用開場或重說問題。用自然的台灣口語，像「爺爺正喝著熱可可呢。」這麼短。';
 const LIVE_REPLY_LENGTH = '簡單問題用 4 到 7 字回答。故事用約 8 到 10 字。訪客要詳細說明或需要安全提醒才說長一點。';
 const CLARIFY_ANIMAL = '你說的是哪種動物呀？';
 const ANIMAL_REPLY = liveMessage('developer', `訪客還沒說是哪種動物。直接開口，只說這句話「${CLARIFY_ANIMAL}」`);
-const WHY_REPLY = liveMessage('developer', '接著前一句，用親切的短話說出一個還沒說過的原因，像對面前的小朋友解釋。若語境不清，只問一個簡短問題。');
+const WHY_REPLY = liveMessage('developer', '接著前一句，直接說一個還沒說過的原因，只說 8 到 12 字的一句話，不重複前面的比喻，說完就停。若語境不清，只問一個簡短問題。');
 const ANTLER_WHY_REPLY = liveMessage('developer', '訪客追問上一句鹿角脫落的原因。用約 8 到 12 字補一個還沒解釋的變化。若前面說季節影響荷爾蒙，就簡單說白天長短是換季訊號。說完就停，不猜測目的。');
 const DETAIL_REPLY = liveMessage('developer', '詳細回答時用一句完整的話，約 18 到 24 字。先說重點，再在同一句補一個具體細節。第一個句號就停。');
 const LEAD_REPLY = liveMessage('developer', '訪客已問完，現在直接回答。用一句 6 到 10 字說出最重要的答案。說完就停。');
-const FOLLOWUP_REPLY = liveMessage('developer', '訪客已問完。現在直接用一句 8 到 12 字補一個新細節。略過重點的重述，只說具體變化或情境。說完就停。');
+const FOLLOWUP_REPLY = liveMessage('developer', '像剛才一樣輕聲接話。只用一句 8 到 12 字補一個新細節，挑一個具體動作，省去開頭的語助詞。不要列步驟，說完就停。');
 const detailRequest = /(?:多[說说講讲](?:[一1]?[點点句些])|[詳详][細细]|一步一步|[兩两二三23]句[話话])/u;
 const exampleRequest = /[舉举](?:[一1][個个])?例/u;
 const explanationRequest = /(?:[為为](?:何|[什甚][麼么麽])|[什甚][麼么麽]原因|怎[麼么麽][會会])/u;
@@ -55,8 +59,8 @@ const whyFollowup = /^(?:那(?:[麼么])?|所以)?[為为爲](?:何|啥|[什甚]
 const reindeerTracks = /[麋馴驯]鹿[^。！？.!?]{0,12}[腳脚]印/u;
 const trackShape = /[樣样]子|形[狀状]|像[什甚][麼么麽]|怎[麼么麽]形容/u;
 // https://www.nps.gov/features/bela/arcticAnimalDiscovery/Simple/index.html
-const TRACK_SHAPE = '只形容腳印的樣子。可用「像兩片並排的小葉子」作比喻。這輪先不講原因。';
-const TRACK_WHY = '用一句短話解釋這個腳印。只說一個原因：牠的腳尖分成兩瓣。如果前一句已說過腳尖分兩瓣，這句只說中間有一道小縫。';
+const TRACK_SHAPE = '只說「像兩片並排的小葉子呀。」這輪先不講原因。';
+const TRACK_WHY = '這輪只說「因為牠的腳尖分成兩瓣呀。」如果前一句已說過腳尖分兩瓣，這句只說「中間有一道小縫喔。」';
 const unnamedAnimalQuestion = /^(?:[牠它](?:[們们])?|[這这那][隻只](?:[動动]物)?)(?:平常|通常)?(?:[會会]|都)?吃[什甚][麼么麽][呢呀啊嗎吗]?$/u;
 const antlerReference = /鹿角|(?:麋鹿|馴鹿|驯鹿)[^。！？.!?]{0,12}(?:的角|[換换掉]角)/u;
 const antlerShedding = /[脫脱]落|[換换]角|掉(?:下(?:[來来])?|落|了|角)?|[鬆松][開开]/u;
@@ -220,7 +224,7 @@ async function voiceTurn(send, {
   return { cost, reply, audio, endSession: false };
 }
 
-export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch, onTiming, signal, onVoiceCost }) {
+export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch, onTiming, signal, onVoiceCost, realtime = false }) {
   const send = upstream(apiKey, fetchImpl);
   const answer = QUESTION_REPLIES[topic];
   const hints = [SANTA_RULES];
@@ -228,7 +232,7 @@ export async function runConversation({ apiKey, topic, recent, fetchImpl = fetch
   if (answer) hints.push('這輪可用的回答要點：' + answer);
   return voiceTurn(send, {
     instructions: hints.join('\n'), input: [liveMessage('user', TOPIC_LABELS[topic])],
-    fallback: answer ?? SHORT_REPLY, limit: 42, onTiming, signal, onVoiceCost,
+    fallback: answer ?? SHORT_REPLY, limit: 42, onTiming, signal, onVoiceCost, realtime,
   });
 }
 
@@ -334,11 +338,10 @@ export async function runOpenConversation({
     if ((currentDeer || followUpDeer) && /冷|暖|冬毛|衣服|外套|怕雪/u.test(understood)) {
       rules.push('說的是拉雪橇的馴鹿。問冷不冷時，說「不太怕冷，牠有厚厚的冬毛呀！」。問沒穿衣服時，說「那身毛就是牠的暖外套呀！」。追問為什麼，就說毛裡留住的空氣能保暖。只選符合這一輪的一個意思，用自己的話回答。');
     }
+    const trackFollowUp = realtime && askingWhy && reindeerTracks.test(lastTurn.question) && trackShape.test(lastTurn.question);
     if (realtime) {
       if (reindeerTracks.test(understood) && trackShape.test(understood) && !explanationRequest.test(understood)) {
         rules.push(TRACK_SHAPE);
-      } else if (askingWhy && reindeerTracks.test(lastTurn.question) && trackShape.test(lastTurn.question)) {
-        rules.push(TRACK_WHY);
       }
     }
     const settings = {
@@ -353,7 +356,8 @@ export async function runOpenConversation({
       else if (detailed) guidance = DETAIL_REPLY;
       else if (askingWhy) {
         const shedding = aboutAntlers && antlerShedding.test(lastTurn.question + lastTurn.reply);
-        guidance = shedding ? ANTLER_WHY_REPLY : WHY_REPLY;
+        guidance = trackFollowUp ? liveMessage('developer', WHY_REPLY.content[0].text + TRACK_WHY) :
+          shedding ? ANTLER_WHY_REPLY : WHY_REPLY;
       }
       return await voiceTurn(send, { ...settings, connection, guidance });
     }

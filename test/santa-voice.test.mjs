@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { finishSantaVoice } from '../docs/santa-voice.js';
+
+function createBuffer(numberOfChannels, length, sampleRate) {
+  const samples = new Float32Array(length);
+  return { sampleRate, length, numberOfChannels, getChannelData: () => samples };
+}
+function clip(rate, seconds, hz, tail = 0.2) {
+  const buffer = createBuffer(1, Math.round((seconds + tail) * rate), rate);
+  const x = buffer.getChannelData(0);
+  for (let i = 0; i < seconds * rate; i++) x[i] = .12 * Math.sin(2 * Math.PI * hz * i / rate);
+  return buffer;
+}
+const text = '我的木屋在北極呀。';
+const process = (clip, reply = text) => finishSantaVoice(clip, reply, { createBuffer });
+function hz(buffer) {
+  const x = buffer.getChannelData(0);
+  // Count complete cycles using a noise gate on the preceding half cycle.
+  let ready = false;
+  const hits = [];
+  for (let i = 0; i < x.length; i++) {
+    if (x[i] < -.03) ready = true;
+    if (ready && x[i] > .03) { hits.push(i); ready = false; }
+  }
+  return (hits.length - 1) * buffer.sampleRate / (hits.at(-1) - hits[0]);
+}
+test('short and stretched Mandarin replies approach the greeting cadence without raising grandpa’s pitch', () => {
+  for (const rate of [16000, 24000, 44100, 48000]) {
+    const slow = process(clip(rate, 2.05, 95));
+    const fast = process(clip(rate, 1.3, 95));
+    assert.ok(slow.length / rate < 2.12 && slow.length / rate > 1.8);
+    assert.ok(fast.length / rate > 1.53 && fast.length / rate < 1.8);
+    for (const out of [fast, slow]) {
+      assert.ok(Math.abs(hz(out) - 95) < 2);
+      assert.equal(out.sampleRate, rate);
+      assert.equal(out.numberOfChannels, 1);
+      assert.ok(out.getChannelData(0).every(x => Math.abs(x) <= .77));
+    }
+  }
+});
+test('high registers settle gently without flattening the whole voice, replay is deterministic', () => {
+  const raw = clip(24000, 1.62, 109);
+  const before = raw.getChannelData(0).slice();
+  const out = process(raw);
+  assert.ok(hz(out) < 106 && hz(out) > 99);
+  assert.deepEqual(process(raw).getChannelData(0), out.getChannelData(0));
+  assert.deepEqual(raw.getChannelData(0), before);
+});
+test('keep silence silent, keep soft final consonants, and avoid guessing the pace of non-Mandarin replies', () => {
+  const quiet = process(clip(24000, 1, 0));
+  assert.ok(quiet.getChannelData(0).every(x => x === 0));
+  const whisper = clip(24000, 1.8, 96, .65);
+  whisper.getChannelData(0).fill(.006, 48000, 50400);
+  const result = process(whisper);
+  assert.ok(result.length / 24000 >= 2);
+  assert.ok(result.length / 24000 < 2.4);
+  const foreign = clip(24000, 3, 96, .15);
+  assert.equal(process(foreign, 'Merry Christmas!').length, foreign.length);
+});

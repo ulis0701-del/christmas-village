@@ -77,7 +77,7 @@ function configure(socket, signal, onTiming) {
           type: 'realtime', output_modalities: ['audio'],
           audio: {
             input: { turn_detection: null },
-            output: { format: { type: 'audio/pcm', rate: SAMPLE_RATE }, voice: 'cedar', speed: 1.04 },
+            output: { format: { type: 'audio/pcm', rate: SAMPLE_RATE }, voice: 'ash', speed: 1 },
           },
         },
       }));

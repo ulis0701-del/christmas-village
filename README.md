@@ -38,7 +38,7 @@
 
 自由聊天可以問一般問題，例如「為什麼天空是藍色的？」和「那晚上為什麼會變黑？」每句說完後，瀏覽器把當句錄音交給 Cloudflare Worker，再傳給 OpenAI 的 GPT-Transcribe，並提供台灣華語和場景詞彙提示。頁面會顯示語音轉成的文字，並在傳送給回覆模型之前檢查常見的聯絡資料。若辨識有誤，等待回覆時可點「重說這句」。回覆字幕可在更多選項開啟。聊天中重聽回覆，播完會繼續聆聽。本站把前文保存在當次頁面的記憶體，伺服器長期紀錄的是預算與保留款編號。
 
-自由聊天的錄音透過 `/open-chat/voice-turn` 在同一次請求接收辨識文字與回話。Cloudflare Worker 在辨識期間預備 `gpt-realtime-2.1-mini` 連線。審核後只把問題文字、最近三輪對話和固定故事背景交給回覆模型，由 Cedar 用四歲孩子聽得懂的台灣華語回答。模型完成一段回話且通過文字審核後，頁面就能播放。若語音暫時無法播放，頁面會顯示回答文字。舊版文字回覆和固定話題端點仍使用 `gpt-live-1.1`。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Realtime-2.1 mini 文件](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
+自由聊天的錄音透過 `/open-chat/voice-turn` 在同一次請求接收辨識文字與回話。Cloudflare Worker 在辨識期間預備 `gpt-realtime-2.1-mini` 連線。審核後只把問題文字、最近三輪對話和固定故事背景交給回覆模型，由 Ash 用四歲孩子聽得懂的台灣華語回答。模型完成一段回話且通過文字審核後，頁面就能播放。若語音暫時無法播放，頁面會顯示回答文字。語音、文字提問、固定話題及分段回答共用同一聲線。關閉 Realtime 時才會整體切回 `gpt-live-1.1`。 [GPT-Transcribe 文件](https://developers.openai.com/api/docs/models/gpt-transcribe) · [GPT-Realtime-2.1 mini 文件](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
 
 語音聊天需要 HTTPS、AudioWorklet 和麥克風權限。成人確認開啟聊天後，頁面才載入同一網站提供的約 40 MB 華語辨識器與模型，利用裝置上的句尾線索和停頓判斷何時送出。模型仍在下載時，可根據停頓完成收音並使用雲端轉錄。雲端辨識暫時無法使用時，會嘗試用已就緒的裝置辨識器。 [裝置辨識器來源及授權](docs/assets/voice-open-zh-v1/SOURCES.md)
 
@@ -48,12 +48,14 @@
 
 成人確認且瀏覽器允許收音後，網頁會保留正常的實體輸入。若輸入是 DeskIn 等虛擬裝置，才會嘗試切換到系統預設實體麥克風、唯一的內建陣列或唯一的實體輸入。選擇只在本次語音工作階段記憶，結束後不會更改系統或瀏覽器的偏好。
 
-語音清楚時，完整句的句尾等待約 0.4 至 0.56 秒。尚未說完、第一次開口的短句和信號較弱的情況保留較長時間。Worker 在 GPT 轉錄期間先設定 Cedar 聲線，通過輸入審核才送出問題，核對最後的逐字稿並通過輸出審核後才傳回語音。若只有文字，畫面會直接顯示回覆並提示如何繼續。
+聊天播放以原版祝福的 25 段字幕為參考。瀏覽器在播放前調整男聲的低頻與明亮度，針對可估算字數的華語短句，適度調整音高及節奏。短嘆詞、數字或外語保留原有長度。嘴型分析、播放和重聽共用相同的處理方式。這些調整只作用於老公公回覆的聲音，麥克風收音與祝福影片維持原樣。
+
+語音清楚時，完整句的句尾等待約 0.4 至 0.56 秒。尚未說完、第一次開口的短句和信號較弱的情況保留較長時間。Worker 在 GPT 轉錄期間先設定 Ash 聲線，通過輸入審核才送出問題，核對最後的逐字稿並通過輸出審核後才傳回語音。若只有文字，畫面會直接顯示回覆並提示如何繼續。
 
 ### 發布
 
 - GitHub Pages 由 `main` 的 `/docs` 發布。語音 API 位於 [Cloudflare Worker](worker/worker.mjs)，使用綁定的 SQLite Durable Object 保留應用預算。
-- `OPEN_CHAT_ENABLED` 控制成人自由對話，`OPEN_CHAT_TRANSCRIPTION_ENABLED` 控制雲端轉錄，`OPEN_CHAT_REALTIME_ENABLED` 控制錄音端點的新語音回覆模型，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
+- `OPEN_CHAT_ENABLED` 控制成人自由對話，`OPEN_CHAT_TRANSCRIPTION_ENABLED` 控制雲端轉錄，`OPEN_CHAT_REALTIME_ENABLED` 統一控制聊天、文字提問及固定話題的語音回覆模型，`TOPIC_VOICE_ENABLED` 控制固定話題對話。OpenAI 專案採標準資料保留。 [API 資料控制](https://developers.openai.com/api/docs/guides/your-data)
 - 在 Worker 的 Secrets 增加獨立專案使用的 `OPENAI_API_KEY`。公開對話透過 Cloudflare 限制同一來源短時間內的請求量。
 - `$10 USD` 為這個應用共同支付轉錄和語音回覆的累計預算。轉錄依錄音秒數向上取整，Realtime 回覆依文字和音訊 token 結算，舊版 Live 回覆依確認的工作階段秒數結算。用量不明時保留原估，額度不足時暫停受理。 [GPT-Transcribe 費率](https://developers.openai.com/api/docs/models/gpt-transcribe) · [OpenAI API 費率](https://developers.openai.com/api/docs/pricing)
 

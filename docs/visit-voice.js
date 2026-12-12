@@ -9,6 +9,7 @@ import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './v
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
 import { createMouthAnimator } from './santa-mouth.js?v=3';
 import { matchVoiceLevel } from './voice-level.js?v=2';
+import { finishSantaVoice } from './santa-voice.js?v=1';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -382,7 +383,11 @@ async function decodeVoicePart(response, context, signal) {
   if (!context || signal.aborted || !hasAudio(response)) return null;
   try {
     const buffer = await context.decodeAudioData(fromBase64(response.audio).buffer);
-    return signal.aborted ? null : matchVoiceLevel(buffer);
+    if (signal.aborted) return null;
+    // Replay and both parts of a longer answer use the same finished samples
+    // for the speaker and mouth animation. An EQ failure cannot mute a reply.
+    try { return finishSantaVoice(buffer, response.reply, context); }
+    catch { return matchVoiceLevel(buffer); }
   } catch (error) {
     if (!signal.aborted && ['EncodingError', 'InvalidCharacterError', 'NotSupportedError'].includes(error?.name)) {
       response.audio = null;
@@ -441,7 +446,7 @@ async function say(response, signal, prepared) {
           } catch { stop(false); }
         });
       }
-    } catch { /* Keep the reply available as text if Cedar audio cannot play. */ }
+    } catch { /* Keep the reply available as text if audio cannot play. */ }
   }
   return false;
 }

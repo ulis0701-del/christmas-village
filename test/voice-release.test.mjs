@@ -33,6 +33,7 @@ test('preconfigure voice while waiting for transcription, without sending a ques
   await connection.close();
   assert.equal(closed, 1);
   assert.deepEqual(messages.map(event => event.type), ['session.update']);
-  assert.equal(messages[0].session.audio.output.voice, 'cedar');
+  assert.equal(messages[0].session.audio.output.voice, 'ash');
+  assert.equal(messages[0].session.audio.output.speed, 1);
   assert.equal(messages[0].session.instructions, undefined);
 });

@@ -122,6 +122,7 @@ function setup(options = {}) {
     SITE_ORIGIN: ORIGIN, OPENAI_API_KEY: options.noKey ? undefined : TEST_KEY,
     TOPIC_VOICE_ENABLED: options.disabled ? 'false' : 'true', BUDGET: book.binding,
     OPEN_CHAT_ENABLED: options.openChat ? 'true' : 'false',
+    OPEN_CHAT_REALTIME_ENABLED: String(Boolean(options.realtime)),
     VOICE_RATE_LIMITER: { limit: async ({ key }) => {
       rateChecks.push(key);
       return { success: !options.rateLimited };
@@ -219,7 +220,18 @@ test('excess public requests cannot reserve budget or reach OpenAI', async () =>
   assert.deepEqual(app.fixture.calls, []);
 });
 
-test('fixed topics use GPT-Live and return moderated transcripts with Cedar audio', async () => {
+test('production text and topic turns both select Realtime and never change voices on an outage', async () => {
+  for (const [path, body] of [[TOPIC_PATH, FIRST_TOPIC], [OPEN_CHAT_PATH, {question:'我想看下雪。',history:[]}]]) {
+    const app = setup({ openChat: true, realtime: true });
+    // The fixture deliberately does not host Realtime. Do not retry on Live.
+    const response = await app.request(path, { body });
+    assert.equal(response.status, 503);
+    assert.equal(app.fixture.calls.at(-1), '/v1/realtime');
+    assert.equal(app.fixture.calls.includes(LIVE_PATH), false);
+  }
+});
+
+test('when Realtime is disabled, fixed topics use GPT-Live and return moderated transcripts with Cedar audio', async () => {
   const app = setup();
   assert.equal((await app.request(TOPIC_PATH, { body: FIRST_TOPIC })).status, 200);
   const answer = await app.request(TOPIC_PATH, { body: { topic: 'reindeer_food', recent: ['reindeer'] } });

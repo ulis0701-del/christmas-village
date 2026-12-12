@@ -307,7 +307,7 @@ test('an incomplete recording asks the browser to keep listening and never start
   assert.equal(app.total(), COST);
 });
 
-test('the faster spoken turn waits for provider completion and moderation before releasing the child-friendly Cedar reply', { timeout: 3000 }, async () => {
+test('the spoken turn waits for completion and review before releasing the same warm grandpa voice', { timeout: 3000 }, async () => {
   const speech = '因為牠的腳有兩瓣。';
   const question = '為什麼呢？';
   const previous = [{ question: '雪橇可以飛嗎？不對，我是說，麋鹿腳印長什麼樣子？', reply: '像兩個小月亮。' }];
@@ -374,11 +374,15 @@ test('the faster spoken turn waits for provider completion and moderation before
   assert.equal((await playback).value.reply, speech);
   assert.equal((await frames.next()).value.type, 'done');
   const [update, create] = messages;
-  assert.equal(update.session.audio.output.voice, 'cedar');
+  assert.equal(update.session.audio.output.voice, 'ash');
+  assert.equal(update.session.audio.output.speed, 1);
+  assert.match(create.response.instructions, /七十歲.*台灣.*低沉/u);
+  assert.match(create.response.instructions, /每秒.*五個字/u);
   assert.equal(create.response.reasoning.effort, 'minimal');
   assert.match(create.response.instructions, /四歲.*小朋友/u);
   assert.match(create.response.instructions, /開口就說答案，第一句避開「故事裡」/u);
   assert.match(create.response.instructions, /腳尖分成兩瓣.*小縫/u);
+  assert.match(create.response.instructions, /前一句.*8 到 12 字.*不重複/u);
   assert.deepEqual(create.response.input.map((item) => item.content[0].text),
     ['麋鹿腳印長什麼樣子？', previous[0].reply, question]);
   assert.equal(app.total(), COST + 864);

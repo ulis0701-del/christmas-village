@@ -257,7 +257,9 @@ export function createWorker({ fetchImpl = fetch } = {}) {
         return json({ text: result.text });
       }
 
-      async function generate(turnSignal, current, { onPart, leadOnly, preparedVoice, spent = 0, realtime = false } = {}) {
+      // Speech, text fallback and fixed topics must use the same narrator.
+      const realtime = env.OPEN_CHAT_REALTIME_ENABLED === 'true';
+      async function generate(turnSignal, current, { onPart, leadOnly, preparedVoice, spent = 0 } = {}) {
         let cost = spent;
         let result;
         if (!turnSignal.aborted) {
@@ -293,7 +295,6 @@ export function createWorker({ fetchImpl = fetch } = {}) {
 
       async function answerVoiceTurn(turnSignal, output, staged) {
         if (turnSignal.aborted) return finishAnswer(turnSignal, 0);
-        const realtime = env.OPEN_CHAT_REALTIME_ENABLED === 'true';
         const pending = recognizeRecording(turnSignal);
         const preparedVoice = prepareConversationVoice({ apiKey, fetchImpl, signal: turnSignal, onTiming, realtime });
         let cost = audioCost;
@@ -307,7 +308,7 @@ export function createWorker({ fetchImpl = fetch } = {}) {
           const detailed = wantsVoiceDetail(question);
           const split = detailed && staged;
           const speaking = await generate(turnSignal, { question, history, cloudTranscript: true }, {
-            preparedVoice, onPart: split ? output.part : undefined, leadOnly: detailed && !staged, spent: audioCost, realtime,
+            preparedVoice, onPart: split ? output.part : undefined, leadOnly: detailed && !staged, spent: audioCost,
           });
           cost = speaking.cost;
           let { result } = speaking;
