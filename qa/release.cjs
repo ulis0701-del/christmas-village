@@ -3,12 +3,13 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v18-noel/timing.json');
+const timing = require('../docs/assets/v19-lumiere/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
 const webkit = process.env.QA_ENGINE === 'webkit';
 const phone = process.env.QA_PHONE === '1';
+const music = webkit ? null : require('./music.cjs');
 const states = ['entry', 'fence', 'square', 'sled', 'sidewall', 'porch', 'door'];
 
 async function go() {
@@ -20,6 +21,13 @@ async function go() {
       hasTouch: true, isMobile: phone,
     });
     const errors = [], requests = [], stats = [];
+    if (music) await music.probe(p);
+    async function audio(label, gains, suspended = false) {
+      if (!music) return;
+      const sample = await music.checkMusic(p, label, gains, suspended);
+      stats.push({ label, music: sample });
+      return sample;
+    }
     p.on('pageerror', e => errors.push(e.message));
     p.on('request', r => { if (r.url().startsWith('http')) requests.push(r.url()); });
     p.on('response', r => { if (r.status() >= 400) errors.push([r.status(), r.url()]); });
@@ -60,6 +68,19 @@ async function go() {
         const frame = await p.locator('#scene-frame').boundingBox();
         assert(Math.abs(frame.x + frame.width/2 - p.viewportSize().width/2) < 2, 'off-centre camera at ' + s);
         await snap(s);
+        if (music && s === 'entry') {
+          await visibleTarget('#music-toggle', true);
+          assert.equal(await p.evaluate(() => window.readMusic().starts), 0);
+        }
+        if (music && s === 'fence') {
+          await audio('trail', [.265,.208]);
+          await p.locator('#music-toggle').tap();
+          await audio('muted', [0,0], true);
+          await p.locator('#music-toggle').tap();
+          await audio('resumed', [.265,.208]);
+          await road('fence');
+        }
+        if (s === 'door') await audio('porch', [.19,.09]);
         const target = s === 'door' ? '#knock' : '#footprints';
         const box = await visibleTarget(target);
         stats.push({ s, box });
@@ -87,9 +108,10 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v18-noel/visit.mp4') && !media.muted);
+      assert(media.src.includes('v19-lumiere/visit.mp4') && !media.muted);
       assert(Math.abs(media.duration - timing.durationSec) < .08);
       await snap('hello');
+      await audio('greeting', [.106,.028]);
       await resize(390, 844);
       await snap('phone');
       if (full) {
@@ -106,6 +128,8 @@ async function go() {
       await visit('ended');
       await p.waitForTimeout(1100);
       await snap('end');
+      const roomMusic = await audio('fireside', [.17,.10]);
+      if (full && music) assert(roomMusic.at > 72, 'a complete music loop must have played');
       const actor=p.locator('#santa-presence');
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
@@ -131,6 +155,7 @@ async function go() {
         await resize(w,h);
         for (const id of ['#replay','#reset-road','#adult-chat','#santa-mouth']) await visibleTarget(id, true);
         await snap('menu'+w);
+        if (music) await visibleTarget('#music-toggle', true);
         await p.locator('#santa-mouth').tap();
         await p.locator('#voice-notice[open]').waitFor({timeout: 5000});
         await visibleTarget('#voice-consent', true);
@@ -138,6 +163,7 @@ async function go() {
           assert(await p.locator('#voice-consent').isDisabled(), 'guard against a rapid second tap');
           await p.locator('#voice-consent:enabled').waitFor({ timeout: 3000 });
           await snap('notice');
+          await audio('notice', [0,0], true);
         }
         await p.locator('#voice-notice button[autofocus]').tap();
         assert(await p.locator('#voice-notice').isHidden());
@@ -155,6 +181,7 @@ async function go() {
         assert(cue >= 2.3 && cue <= 3.7, 'replay must become visible at the indoor cue: ' + cue);
         console.log('visible replay position', cue);
         await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 4.9);
+        await audio('replay'+w,[.106,.028]);
         assert(await p.locator('#santa-subtitle').isVisible());
         if (process.env.QA_CONTINUOUS) {
           await video.evaluate(v => { v.playbackRate = 3; });
@@ -169,6 +196,8 @@ async function go() {
       await road('entry');
       await visibleTarget('#footprints');
       assert(await p.locator('#santa-mouth').isHidden());
+      await audio('returned',[.265,.208]);
+      if (music) assert.equal(requests.filter(x => x.includes('sleigh.mp3')).length,1);
       assert(!requests.some(url => /voice-open-zh-v1|voice-open-worker|workers\.dev|\/poses\.webp/.test(url)),
         'unexpected chat traffic without consent');
       assert.deepEqual(errors, []);

@@ -1,0 +1,34 @@
+/* A single music toggle sits outside the moving stage and the portrait crop. */
+#music-toggle {
+  position:fixed;
+  top:calc(env(safe-area-inset-top, 0px) + clamp(9px, 1.8vmin, 18px));
+  right:calc(env(safe-area-inset-right, 0px) + clamp(10px, 2vmin, 22px));
+  z-index:32;
+  box-sizing:border-box;
+  inline-size:clamp(46px, 6vmin, 52px);
+  aspect-ratio:1;
+  padding:0;
+  border-radius:50%;
+  border:1.5px solid #f9d58bce;
+  color:#ffe4a8;
+  background:linear-gradient(155deg,#233d52f2,#10192df2 78%);
+  box-shadow:inset 0 0 0 3px #10243a9e,inset 0 0 0 4px #d6b16f38,0 3px 10px #11142362;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+  appearance:none;
+  cursor:pointer;
+}
+#music-toggle:not([hidden]) {display:grid;place-items:center}
+#music-toggle svg {pointer-events:none}
+#music-toggle .music-slash {display:none}
+#music-toggle:is([data-music="off"],[data-music="retry"]) .music-slash {display:block}
+#music-toggle:is([data-music="off"],[data-music="retry"]) .music-notes {opacity:.6}
+#music-toggle:not([aria-pressed="true"]) .music-light {display:none}
+#music-toggle[data-music="on"] {color:#fff0bf;border-color:#ffe0a3}
+#music-toggle:focus-visible {outline:3px solid white;outline-offset:3px}
+#music-toggle:active {background:#385367}
+@media (hover:hover){#music-toggle:hover{border-color:white;color:white}}
+@media (prefers-reduced-motion:no-preference) {
+  #music-toggle[data-music="loading"] .music-light {animation:music-pending .75s ease-in-out infinite alternate}
+}
+@keyframes music-pending {to{opacity:.18}}

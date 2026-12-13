@@ -1,0 +1,24 @@
+/* Keep the same projection on both sides of the opening door. */
+body[data-northlight][data-visit-state="playing"][data-entry-lens] #scene-frame {
+  transform:scale(var(--entry-zoom,1));
+  transform-origin:center;
+  transition:none;
+}
+body[data-northlight][data-visit-state="playing"][data-entry-lens] #scene-frame::after {opacity:0}
+body[data-northlight][data-visit-state="playing"][data-entry-lens] #visit {
+  --rim:linear-gradient(to bottom,transparent,black var(--edge-feather,0%),black calc(100% - var(--edge-feather,0%)),transparent);
+  -webkit-mask-image:var(--rim);
+  mask-image:var(--rim);
+}
+@media (orientation:portrait) {
+  body[data-northlight][data-visit-state="playing"][data-entry-lens] #scene-frame::before {
+    content:"";
+    position:absolute;
+    z-index:5;
+    pointer-events:none;
+    width:var(--gate-w);height:var(--gate-h);
+    top:50%;left:50%;transform:translate(-50%,-50%);
+    box-shadow:0 0 0 1px #fff3bf99,0 0 0 3px #98643180,0 0 38px 6px #e28a3948;
+    opacity:var(--rim-light,0);
+  }
+}
