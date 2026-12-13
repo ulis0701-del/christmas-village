@@ -71,8 +71,10 @@ async function surface(){
   const image=async name=>{
     const img=new Image();img.src=asset(name);await img.decode();return img;
   };
+  // Match the coverage to the actual costume in this edition of the portrait.
+  const matte=new URL('matte.png',room.currentSrc||room.src);
   const [grid,wall,alpha,eyes]=await Promise.all([
-    fetch(asset('movement.bin')).then(r=>r.arrayBuffer()),image('hearth.webp'),image('matte.png'),image('eyes.webp'),room.decode()
+    fetch(asset('movement.bin')).then(r=>r.arrayBuffer()),image('hearth.webp'),image(matte),image('eyes.webp'),room.decode()
   ]);
   if(grid.byteLength!==NX*NY*28||room.naturalWidth!==1920||eyes.width!==2400)throw Error('Missing portrait');
   const programs=gl.createProgram();
