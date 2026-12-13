@@ -1,0 +1,47 @@
+/* Preserve the live aspect until the doorway has filled the film aperture. */
+@media(max-aspect-ratio:16/9){
+  body[data-starlight][data-entry-lens] .scene-frame {height:100vh;height:100dvh}
+}
+@media(min-aspect-ratio:16/9){
+  body[data-starlight][data-entry-lens] .scene-frame {width:100vw}
+}
+body[data-northlight][data-entry-lens] #scene-frame {box-shadow:none;overflow:hidden}
+body[data-entry-lens][data-visit-state="playing"] #road-canvas {
+  opacity:var(--gate-cover,1);
+  transform:var(--gate-scale,none);
+  -webkit-mask-image:var(--gate-ink,none);
+  mask-image:var(--gate-ink,none);
+  pointer-events:none;
+}
+body[data-entry-lens][data-visit-state="playing"] #visit {
+  top:50%;left:50%;bottom:auto;right:auto;
+  transform:translate(-50%,-50%);
+  width:var(--gate-w,100%);height:var(--gate-h,100%);
+  filter:saturate(calc(1.045 + .085 * var(--gate-light,0))) contrast(calc(1.008 + .057 * var(--gate-light,0))) brightness(calc(1.045 - .055 * var(--gate-light,0)));
+}
+body[data-northlight][data-by-hearth] #scene-frame::after {opacity:1}
+body[data-northlight] #scene-frame::after {transition:opacity 1.6s ease}
+body[data-northlight][data-by-hearth] .stage,
+body[data-northlight][data-santa-dock="ready"][data-visit-state="ended"] .stage {
+  background:radial-gradient(ellipse at 50% 46%,#6c3c2a,#1a2139 56%,#050d22 95%);
+}
+@media(orientation:portrait) {
+  body[data-northlight][data-by-hearth] #scene-frame {
+    box-shadow:0 0 0 1px #fff3bf99,0 0 0 3px #98643180,0 0 38px 6px #e28a3948;
+  }
+  body[data-northlight] #scene-frame {transition:box-shadow .84s ease}
+  body[data-northlight][data-entry-lens] #scene-frame {box-shadow:none}
+}
+@media(max-aspect-ratio:2/3){
+  body[data-northlight][data-by-hearth] #scene-frame {transform:scale(1.32)}
+  body[data-northlight][data-by-hearth][data-visit-state="ended"] #scene-frame,
+  body[data-northlight][data-by-hearth][data-visit-state="replay-pending"] #scene-frame {
+    transform:scale(1.42);
+  }
+  body[data-northlight][data-by-hearth][data-entry-lens] #scene-frame {transform:scale(1)}
+  body[data-northlight] #scene-frame {transition:transform 1.86s cubic-bezier(.34,0,.32,1),box-shadow .9s ease}
+  body[data-northlight][data-visit-state="exterior"] #scene-frame {transition:none}
+}
+@media(prefers-reduced-motion:reduce){
+  body[data-northlight] #scene-frame,body[data-northlight] #scene-frame::after {transition:none}
+}
