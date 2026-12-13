@@ -106,7 +106,30 @@ async function loadPaint(canvas) {
   canvas.style.top = `${100 * y / stageHeight}%`;
   canvas.style.width = `${100 * width / stageWidth}%`;
   canvas.style.height = `${100 * height / stageHeight}%`;
-  return image;
+  if (!canvas.hasAttribute('data-fit-beard')) return image;
+
+  // The original visemes have a rectangular falloff that includes the old
+  // lapels. Feather inside the moving beard once, before blending visemes.
+  // The same prepared atlas feeds both the 2D fallback and the live WebGL face.
+  const fitted = document.createElement('canvas');
+  fitted.width = image.naturalWidth;
+  fitted.height = image.naturalHeight;
+  const ink = fitted.getContext('2d');
+  if (!ink) return null;
+  for (let i = 0; i < POSES; i++) {
+    ink.save();
+    ink.translate((i + .5) * width, .238 * height);
+    ink.scale(.444 * width, .532 * height);
+    const edge = ink.createRadialGradient(0, 0, .72, 0, 0, 1);
+    edge.addColorStop(0, '#fff');
+    edge.addColorStop(1, 'transparent');
+    ink.fillStyle = edge;
+    ink.fillRect(-1, -1, 2, 2);
+    ink.restore();
+  }
+  ink.globalCompositeOperation = 'source-in';
+  ink.drawImage(image, 0, 0);
+  return fitted;
 }
 
 function playhead(context, now) {

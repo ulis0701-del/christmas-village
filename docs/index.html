@@ -15,8 +15,8 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ffbd43' d='M16 1l5 10 11 1-8 8 2 11-10-5-10 5 2-11-8-8 11-1Z'/%3E%3C/svg%3E">
   <script type="module" src="assets/v13-village/framing.js?v=1"></script>
   <script src="assets/v15-northlight/renderer.js?v=1" defer onerror="document.documentElement.dataset.roadUnavailable='true'"></script>
-  <script src="visit-voice.js?v=40" type="module"></script>
-  <script type="module" src="assets/v15-santa/presence.js?v=2"></script>
+  <script src="visit-voice.js?v=41" type="module"></script>
+  <script type="module" src="assets/v15-santa/presence.js?v=3"></script>
   <style>
     body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
     body[data-village-full][data-visit-state="playing"] .road-canvas {
@@ -89,7 +89,7 @@
         decoding="async"
         hidden
       >
-      <canvas id="santa-mouth-motion" class="santa-mouth-motion" aria-hidden="true" hidden></canvas>
+      <canvas data-fit-beard id="santa-mouth-motion" class="santa-mouth-motion" aria-hidden="true" hidden></canvas>
 
       <canvas id="santa-presence" class="visit-still" aria-hidden="true" hidden></canvas>
       <span id="footprint-hint" class="footprint-hint" aria-hidden="true" hidden></span>

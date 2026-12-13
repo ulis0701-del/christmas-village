@@ -1,4 +1,4 @@
-import {currentVowel} from '../../santa-mouth.js?v=4';
+import {currentVowel} from '../../santa-mouth.js?v=5';
 import {listeningPose} from './acting.js';
 
 // Camera-space lattice baked from Santa's own evaluated armature, 8 px spacing.
