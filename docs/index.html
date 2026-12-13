@@ -28,9 +28,31 @@
     @media (prefers-reduced-motion: reduce) {
       body[data-village-full][data-visit-state="playing"] .road-canvas { transition: none; }
     }
+    /* Keep the hands clear of the caption while the film is playing. The
+       3D trail and the interactive portrait keep their own clipping bounds. */
+    @media (orientation: portrait) {
+      [data-closeup][data-visit-state="playing"] .scene-frame { overflow: visible; }
+      [data-closeup][data-visit-state="playing"] .santa-subtitle {
+        top: calc(100% + .65rem);
+        bottom: auto;
+        max-width: min(90vw, 36rem);
+        text-wrap: balance;
+        background: linear-gradient(#382124f5, #21151def);
+      }
+    }
+    @media (max-aspect-ratio: 2/3) {
+      [data-northlight][data-closeup][data-visit-state="playing"] .scene-frame {
+        transform: scale(1.32);
+      }
+      [data-closeup][data-visit-state="playing"] .santa-subtitle {
+        font-size: clamp(.61rem, 2.75vw, .78rem);
+        max-width: 64vw;
+        padding: .35rem .55rem;
+      }
+    }
   </style>
 </head>
-<body data-northlight data-starlight data-village-art="v13" data-village-winter-weather data-village-full data-visit-porch-v9 data-village-finished data-village-ipad data-village-porch-finish data-village-steady data-village-house-metal data-village-blue-hour data-village-character-finish data-village-santa-portrait data-village-santa-workshop data-village-santa-whiskers data-village-santa-hearth data-village-reindeer="v9-r60" data-village-world-version="2" data-village-release="v9-r52" data-visit-media="v15-santa" data-visit-portrait="v15-santa" data-visit-media-version="1" data-village-snow-craft data-village-winter-trail data-village-winter-walk data-village-santa-portraiture data-road-state="loading" data-view="tour" data-clay="false" data-visit-state="exterior">
+<body data-northlight data-starlight data-village-art="v13" data-village-winter-weather data-village-full data-visit-porch-v9 data-village-finished data-village-ipad data-village-porch-finish data-village-steady data-village-house-metal data-village-blue-hour data-village-character-finish data-village-santa-portrait data-village-santa-workshop data-village-santa-whiskers data-village-santa-hearth data-village-reindeer="v9-r60" data-village-world-version="2" data-village-release="v9-r52" data-visit-media="v16-ember" data-visit-portrait="v15-santa" data-visit-media-version="1" data-village-snow-craft data-village-winter-trail data-village-winter-walk data-village-santa-portraiture data-road-state="loading" data-view="tour" data-clay="false" data-visit-state="exterior">
   <main class="stage" aria-label="雪地小路與聖誕木屋">
     <div id="scene-frame" class="scene-frame">
       <video
