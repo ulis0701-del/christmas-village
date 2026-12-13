@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/santa-family-onyx/timing.json');
+const timing = require('../docs/assets/v15-santa/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -87,7 +87,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('santa-family-onyx/visit.mp4') && !media.muted);
+      assert(media.src.includes('v15-santa/visit.mp4') && !media.muted);
       assert(Math.abs(media.duration - timing.durationSec) < .08);
       await snap('hello');
       await resize(390, 844);
@@ -106,6 +106,20 @@ async function go() {
       await visit('ended');
       await p.waitForTimeout(1100);
       await snap('end');
+      const actor=p.locator('#santa-presence');
+      if(!webkit){
+        await actor.waitFor({state:'visible',timeout:15000});
+        const before=await actor.screenshot();
+        await p.waitForTimeout(1490);
+        const after=await actor.screenshot();
+        assert(!before.equals(after),'static body after the last caption');
+        await p.emulateMedia({reducedMotion:'reduce'});
+        await actor.waitFor({state:'hidden'});
+        assert(await p.locator('#visit-room-still').isVisible());
+        await p.emulateMedia({reducedMotion:'no-preference'});
+        await actor.waitFor({state:'visible'});
+      }
+      console.log('live portrait active',await actor.isVisible());
       const audit = await p.evaluate(() => window.audit);
       console.log('first playback', media, audit.cues.length, 'cues, waiting at', audit.waiting);
       stats.push({ media, audit });
@@ -136,6 +150,7 @@ async function go() {
         await p.evaluate(() => { window.audit.starts = []; });
         await p.locator('#replay').tap();
         await visit('playing', 25000);
+        assert(await actor.isHidden(),'the portrait covers the replay');
         const cue = await video.evaluate(v => v.currentTime);
         assert(cue >= 2.3 && cue <= 3.7, 'replay must become visible at the indoor cue: ' + cue);
         console.log('visible replay position', cue);

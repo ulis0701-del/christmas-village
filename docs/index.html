@@ -11,10 +11,12 @@
   <link rel="stylesheet" href="assets/v13-village/framing.css?v=2">
   <link rel="stylesheet" href="holiday.css?v=1">
   <link rel="stylesheet" href="assets/v14-starlight/stars.css?v=1">
+  <link rel="stylesheet" href="assets/v15-northlight/winter.css?v=1">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ffbd43' d='M16 1l5 10 11 1-8 8 2 11-10-5-10 5 2-11-8-8 11-1Z'/%3E%3C/svg%3E">
   <script type="module" src="assets/v13-village/framing.js?v=1"></script>
-  <script src="assets/v14-starlight/renderer.js?v=1" defer onerror="document.documentElement.dataset.roadUnavailable='true'"></script>
-  <script src="visit-voice.js?v=39" type="module"></script>
+  <script src="assets/v15-northlight/renderer.js?v=1" defer onerror="document.documentElement.dataset.roadUnavailable='true'"></script>
+  <script src="visit-voice.js?v=40" type="module"></script>
+  <script type="module" src="assets/v15-santa/presence.js?v=1"></script>
   <style>
     body[data-village-full][data-visit-state="playing"] .visit-video { z-index: 1; }
     body[data-village-full][data-visit-state="playing"] .road-canvas {
@@ -28,7 +30,7 @@
     }
   </style>
 </head>
-<body data-starlight data-village-art="v13" data-village-winter-weather data-village-full data-visit-porch-v9 data-village-finished data-village-ipad data-village-porch-finish data-village-steady data-village-house-metal data-village-blue-hour data-village-character-finish data-village-santa-portrait data-village-santa-workshop data-village-santa-whiskers data-village-santa-hearth data-village-reindeer="v9-r60" data-village-world-version="2" data-village-release="v9-r52" data-visit-media="santa-family-onyx" data-visit-portrait="santa-live-v13" data-visit-media-version="1" data-village-snow-craft data-village-winter-trail data-village-winter-walk data-village-santa-portraiture data-road-state="loading" data-view="tour" data-clay="false" data-visit-state="exterior">
+<body data-northlight data-starlight data-village-art="v13" data-village-winter-weather data-village-full data-visit-porch-v9 data-village-finished data-village-ipad data-village-porch-finish data-village-steady data-village-house-metal data-village-blue-hour data-village-character-finish data-village-santa-portrait data-village-santa-workshop data-village-santa-whiskers data-village-santa-hearth data-village-reindeer="v9-r60" data-village-world-version="2" data-village-release="v9-r52" data-visit-media="v15-santa" data-visit-portrait="v15-santa" data-visit-media-version="1" data-village-snow-craft data-village-winter-trail data-village-winter-walk data-village-santa-portraiture data-road-state="loading" data-view="tour" data-clay="false" data-visit-state="exterior">
   <main class="stage" aria-label="雪地小路與聖誕木屋">
     <div id="scene-frame" class="scene-frame">
       <video
@@ -62,6 +64,7 @@
       >
       <canvas id="santa-mouth-motion" class="santa-mouth-motion" aria-hidden="true" hidden></canvas>
 
+      <canvas id="santa-presence" class="visit-still" aria-hidden="true" hidden></canvas>
       <span id="footprint-hint" class="footprint-hint" aria-hidden="true" hidden></span>
       <span id="door-hint" class="door-hint" aria-hidden="true" hidden></span>
       <span id="knock-ripple" class="knock-ripple" aria-hidden="true" hidden></span>

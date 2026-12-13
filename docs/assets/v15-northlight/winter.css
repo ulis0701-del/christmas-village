@@ -1,0 +1,115 @@
+/* Northlight — one film aperture and one colour treatment for both the video
+   and the still/mouth layers. No overlays receive clicks. */
+body[data-northlight] .stage{background:#09142c}
+[data-northlight] .stage::after{
+  background:radial-gradient(ellipse 71% 73% at 49% 52%,transparent 50%,#08143235 84%,#040c2a93);
+}
+[data-northlight] #sky-lights {
+  top:max(3px,env(safe-area-inset-top));width:clamp(222px,25vw,342px);
+  height:50px;isolation:isolate;align-items:start;
+  filter:drop-shadow(0 2px 3px #071024bd);
+}
+[data-northlight] #sky-lights::before{
+  inset:-24px 0 auto;height:51px;border-bottom:1.5px solid #ffe2a8;
+  border-radius:0 0 51% 51%;background:radial-gradient(ellipse 70% 110% at 50% 0%,#050f22bd,#09163860 65%,#0d203510);
+  box-shadow:0 1.5px .5px #4a2a15;
+}
+[data-northlight] #sky-lights::after{
+  content:"";position:absolute;inset:0 -11.5% auto;height:43px;z-index:-1;
+  background:url("holly.svg") left top/15.5% auto no-repeat,url("holly.svg") right top/15.5% auto no-repeat;
+}
+[data-northlight] #sky-lights i{
+  width:clamp(20px,1.92vw,27px);margin-top:calc(9px + var(--drop));flex-shrink:0;
+  filter:drop-shadow(0 1px 1px #251243);
+}
+[data-northlight] #sky-lights i:not(.found)::before{
+  background:linear-gradient(140deg,#fffcd4 24%,#d59148 58%,#ffdd94);opacity:1;
+}
+[data-northlight] #sky-lights i:not(.found)::after{
+  inset:3.5px 3.5px 3px;background:linear-gradient(135deg,#0d1c3c 33%,#426b8d 63%,#103058 64%);
+}
+[data-northlight] #sky-lights .found::before,#trail-wish i::before,.wish-flight{
+  background:conic-gradient(from 0deg,#ffcd55 0 10%,#fff1a0 10% 20%,#ffb642 20% 30%,#ffe795 30% 40%,#ffba37 40% 50%,#ffe583 50% 60%,#fc9d26 60% 70%,#ffe37c 70% 80%,#fffbc1 80% 90%,#fff4a6 90%);
+}
+[data-northlight] #sky-lights .found::after{
+  position:absolute;inset:0;content:"";background:radial-gradient(circle,#fffcdb 8%,transparent 51%);
+}
+[data-northlight] #sky-lights i.found{
+  filter:drop-shadow(0 0 3px #ffe599) drop-shadow(0 0 7px #ed7423);
+}
+[data-northlight] #trail-wish i {
+  filter:drop-shadow(0 1px 1px #bd5003) drop-shadow(0 0 5px #ffe295) drop-shadow(0 0 11px #ffb93e);
+}
+[data-northlight] #trail-magic .boot-glint{
+  width:clamp(13px,calc(var(--size)*.55),23px);margin:0;
+  translate:-50% -50%;opacity:.73;
+  filter:drop-shadow(0 1px 1px #ca7835);
+  background:linear-gradient(125deg,#fff,#ffe096 67%,#ffab47);
+}
+[data-northlight] #trail-magic .snow-puff {
+  position:absolute;width:8px;height:8px;margin:-4px;border-radius:100%;
+  background:#fff2b9;box-shadow:0 0 7px 2px #ffac41cf;
+}
+@media (prefers-reduced-motion:no-preference){
+  #trail-magic[data-guide] .boot-glint{animation:beckon 2.35s calc(.245s * var(--step)) infinite ease-in-out}
+}
+@keyframes beckon {
+  0%,100%{opacity:.65;transform:scale(.6)}
+  18%{opacity:1;transform:translateY(-3px) scale(1.23) rotate(27deg)}
+  52%{opacity:.04;transform:translateY(-15px) scale(.39) rotate(71deg)}
+}
+[data-northlight] .stage #reset-road{
+  background:linear-gradient(#162b48e8,#0c1b34df);color:#fff6dc;
+  border-color:#fcd69d9c;box-shadow:inset 0 1px #ffffff15,0 3px 10px #0c142c4f;
+}
+[data-northlight] .stage #reset-road svg{color:#ffdb9c}
+[data-northlight] .scene-frame::after{
+  content:"";pointer-events:none;position:absolute;inset:0;z-index:5;
+  background:radial-gradient(ellipse 66% 87% at 51% 44%,transparent 44%,#2e122324 75%,#1a0a1f60),
+    radial-gradient(ellipse 41% 70% at 0 83%,#ffac4626,transparent),
+    radial-gradient(ellipse 36% 56% at 100% 21%,#ffbf6d1f,transparent);
+  opacity:0;
+}
+[data-northlight][data-closeup] .scene-frame::after{opacity:1}
+[data-northlight] :is(.visit-video,.visit-still,.santa-mouth-motion){
+  filter:saturate(1.13) contrast(1.065) brightness(.99);
+}
+[data-northlight] #santa-presence{z-index:5}
+[data-northlight] .santa-subtitle{
+  border-color:#f8cc8163;background:linear-gradient(175deg,#26151bea,#351b1bdf);
+  color:#fff6df;line-height:1.55;text-shadow:0 1px 2px #290b0a;
+  box-shadow:0 3px 15px #25111e40;
+}
+@media(orientation:portrait){
+  [data-northlight][data-village-full] .stage{
+    background:radial-gradient(ellipse at 50% 26%,#684133,#172445 53%,#050d22 95%);
+  }
+  [data-northlight] .stage::before{
+    background:url("advent.svg") center top/100% auto no-repeat,
+      url("valley.svg") center bottom/100% auto no-repeat;
+  }
+  [data-northlight]:not([data-trail-camera]) .scene-frame{
+    box-shadow:0 0 0 1px #fff3bfba,0 0 0 4px #a36a3199,0 0 31px 6px #e28a3945;
+  }
+}
+@media (max-aspect-ratio:2/3){
+  /* A tall phone can use a closer lens without moving the mouth off its button. */
+  [data-northlight][data-closeup] .scene-frame{transform:scale(1.42)}
+  [data-northlight][data-closeup] .santa-subtitle{
+    font-size:.688rem;max-width:calc(70vw - 14px);bottom:3%;
+    padding:.36rem .59rem;border-radius:.56rem;
+  }
+  [data-northlight][data-closeup] .stage #santa-voice-panel[data-chat-active]{
+    top:calc(50dvh + 51.12vw + 8px);
+  }
+  [data-northlight][data-closeup] .stage #santa-voice-panel:not([data-chat-active]){
+    bottom:max(calc(14px + env(safe-area-inset-bottom,0px)),25dvh - 25.56vw - 25px);
+  }
+}
+@media(max-height:400px){
+  [data-northlight] #sky-lights{top:0;scale:.83;transform-origin:top left}
+  [data-northlight] #sky-lights i{margin-top:calc(3px + var(--drop))}
+}
+@media(prefers-reduced-motion:reduce){
+  [data-northlight] #trail-magic[data-guide] .boot-glint{background:#ffffcf;opacity:1}
+}

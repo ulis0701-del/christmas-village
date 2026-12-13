@@ -117,6 +117,14 @@ function playhead(context, now) {
   return context.currentTime - (context.outputLatency ?? 0);
 }
 
+// Share only the visual strength of the current vowel with the pose renderer.
+// No device audio, transcript or microphone buffer enters this animation path.
+const strengthByCanvas = new WeakMap();
+export function vowelEnergy(weights) {
+  return clamp(weights[0] * 1.41 + weights[1] * .84 + weights[2] * 1.02);
+}
+export const currentVowel = canvas => strengthByCanvas.get(canvas) || 0;
+
 export function createMouthAnimator(canvas, roomImage) {
   const ctx = canvas.getContext('2d');
   const weights = new Float32Array(POSES);
@@ -131,6 +139,7 @@ export function createMouthAnimator(canvas, roomImage) {
 
   function stop() {
     run = null;
+    strengthByCanvas.delete(canvas);
     cancelAnimationFrame(frameId);
     frameId = 0;
     if (!canvas.hidden) ctx?.clearRect(0, 0, canvas.width, canvas.height);
@@ -148,6 +157,7 @@ export function createMouthAnimator(canvas, roomImage) {
         if (now - painted >= DISPLAY_INTERVAL) {
           painted = now;
           sample(now, weights);
+          strengthByCanvas.set(canvas, vowelEnergy(weights));
           const total = weights.reduce((sum, weight) => sum + weight, 0);
           if (!canvas.hidden || total > .012) ctx.clearRect(0, 0, canvas.width, canvas.height);
           if (total <= .012 || roomImage.hidden || !roomImage.naturalWidth) {

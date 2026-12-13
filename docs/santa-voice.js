@@ -1,4 +1,4 @@
-import { matchVoiceLevel } from './voice-level.js?v=2';
+import { matchVoiceLevel } from './voice-level.js?v=3';
 
 // The 25 recorded greeting cues have a median of 94 Hz and 5.05 Mandarin
 // syllables/sec between first and last sound. Keep natural variation inside
@@ -129,7 +129,34 @@ function tempo(x, rate, length) {
   return y;
 }
 
-export function finishSantaVoice(buffer, text, context) {
+// A sentence with many fricatives can sound much closer to the mic than the
+// preceding phrase. Match its broad spectral balance with one bounded gain for
+// the whole phrase, never a time-varying gate on the child's consonants.
+function hearthBalance(x,rate) {
+  if (x.length<.34*rate) return;
+  const body=x.slice();
+  const k=Math.tan(Math.PI*1820/rate);
+  const a0=1/(1+Math.SQRT2*k+k*k), b=k*k*a0;
+  const a1=2*(k*k-1)*a0,a2=(1-Math.SQRT2*k+k*k)*a0;
+  // The low-pass is applied in both directions to keep the two bands in phase.
+  for(const step of [1,-1]){
+    let a=0,z=0,d=0,e=0;
+    for(let i=step===1?0:x.length-1; i>=0&&i<x.length; i+=step){
+      const sample=body[i],filtered=b*(sample+2*a+z)-a1*d-a2*e;
+      z=a;a=sample;e=d;d=filtered;body[i]=filtered;
+    }
+  }
+  let high=0,low=0;
+  for(let i=0;i<x.length;i++){
+    low+=body[i]**2; high+=(x[i]-body[i])**2;
+  }
+  if(low<1e-5*x.length || high<low*.00016 || high>low*.45) return;
+  const delta=clamp(( -22.1-10*Math.log10(high/low))*.77,-4.35,2.45);
+  const gain=10**(delta/20);
+  for(let i=0;i<x.length;i++) x[i]=body[i]+gain*(x[i]-body[i]);
+}
+
+export function finishSantaVoice(buffer, text, context, {matchHearth=false}={}) {
   const rate = buffer.sampleRate;
   const words = text?.match(/[\p{Script=Han}]/gu)?.length ?? 0;
   if (buffer.numberOfChannels !== 1 || rate < 16000 || rate > 96000 || buffer.length > 15 * rate) {
@@ -156,15 +183,20 @@ export function finishSantaVoice(buffer, text, context) {
     // A whole line can come back syllable by syllable. Give that delivery
     // more time than an ordinary sentence, without dropping correction entirely.
     const slow = words >= 7 && words / spoken < 3.6;
-    const seconds = slow ? Math.max(spoken * .63, words / 4.45) :
+    // A continuous floor avoids speeding up abruptly when a syllable crosses
+    // the old slow/normal boundary. Keep space for expressive short answers.
+    const seconds = matchHearth && words>=7 ?
+      clamp(target,Math.max(spoken*.607,Math.min(spoken*.8,words/4.76+pauses*.032)),spoken*1.13) :
+      slow ? Math.max(spoken * .63, words / 4.45) :
       clamp(target, spoken * .8, spoken * 1.13);
     const length = clip.length + Math.round((seconds - spoken) * rate);
     samples = tempo(warmVoice(clip, rate, registerRatio(clip, rate)), rate, length);
   }
+  if (matchHearth) hearthBalance(samples,rate);
   // Some replies have a tiny residual noise burst at the final PCM frame.
   const fade = Math.min(samples.length, Math.round(rate * .014));
   for (let i = 0; i < fade; i++) samples[samples.length - i - 1] *= i / fade;
   const result = context.createBuffer(1, samples.length, rate);
   result.getChannelData(0).set(samples);
-  return matchVoiceLevel(result);
+  return matchVoiceLevel(result, matchHearth ? .121 : undefined);
 }

@@ -4,7 +4,7 @@ const PEAK_KNEE = 0.55;
 const PEAK_LIMIT = 0.77;
 const PEAK_HEADROOM = PEAK_LIMIT - PEAK_KNEE;
 
-export function matchVoiceLevel(buffer) {
+export function matchVoiceLevel(buffer, targetLevel = TARGET_LEVEL) {
   const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
   const frameLength = Math.max(1, Math.round(buffer.sampleRate * 0.02));
   let speechEnergy = 0;
@@ -26,7 +26,7 @@ export function matchVoiceLevel(buffer) {
   }
 
   if (!speechSamples) return buffer;
-  const gain = Math.min(TARGET_LEVEL / Math.sqrt(speechEnergy / speechSamples), 2.5);
+  const gain = Math.min(targetLevel / Math.sqrt(speechEnergy / speechSamples), 2.5);
   // Tame brief consonant peaks without making the full reply quieter.
   for (const channel of channels) {
     for (let i = 0; i < channel.length; i++) {

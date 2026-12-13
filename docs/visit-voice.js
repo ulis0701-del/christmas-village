@@ -7,9 +7,9 @@ import { createQuestionListener, createTopicListener } from './voice-topic-liste
 import { hasUsableVoiceText, resolveReindeerHomophone } from './voice-context.js?v=5';
 import { readVoiceEvents, VOICE_REPLY_AUDIO_LIMIT, VOICE_STREAM_TYPE } from './voice-reply-stream.js?v=2';
 import { isTopic, MAX_RECENT_TOPICS, TOPIC_LABELS } from './voice-topics.js?v=5';
-import { createMouthAnimator } from './santa-mouth.js?v=3';
-import { matchVoiceLevel } from './voice-level.js?v=2';
-import { finishSantaVoice } from './santa-voice.js?v=4';
+import { createMouthAnimator } from './santa-mouth.js?v=4';
+import { matchVoiceLevel } from './voice-level.js?v=3';
+import { finishSantaVoice } from './santa-voice.js?v=5';
 
 const body = document.body;
 const visit = document.getElementById('visit');
@@ -386,7 +386,7 @@ async function decodeVoicePart(response, context, signal) {
     if (signal.aborted) return null;
     // Replay and both parts of a longer answer use the same finished samples
     // for the speaker and mouth animation. An EQ failure cannot mute a reply.
-    try { return finishSantaVoice(buffer, response.reply, context); }
+    try { return finishSantaVoice(buffer, response.reply, context, { matchHearth: body.hasAttribute('data-northlight') }); }
     catch { return matchVoiceLevel(buffer); }
   } catch (error) {
     if (!signal.aborted && ['EncodingError', 'InvalidCharacterError', 'NotSupportedError'].includes(error?.name)) {

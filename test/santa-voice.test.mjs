@@ -94,3 +94,31 @@ test('keep silence silent, keep soft final consonants, and avoid guessing the pa
   const foreign = clip(24000, 3, 96, .15);
   assert.equal(process(foreign, 'Merry Christmas!').length, foreign.length);
 });
+
+test('short, bright replies and soft replies sit closer together without losing consonants',()=>{
+  const rate=24000;
+  const harmonic=(input,frequency)=>{
+    const data=input.getChannelData(0);
+    let a=0,b=0;
+    for(let i=0;i<rate;i++){
+      const p=2*Math.PI*frequency*i/rate;
+      a+=Math.sin(p)*data[i]; b+=Math.cos(p)*data[i];
+    }
+    return Math.hypot(a,b);
+  };
+  const balance=[.018,.068].map(level=>{
+    const source=clip(rate,1.1,95,.12);
+    const data=source.getChannelData(0);
+    for(let i=0;i<rate*1.1;i++)data[i]+=level*Math.sin(2*Math.PI*3100*i/rate);
+    const out=finishSantaVoice(source,'小萊姆',{createBuffer},{matchHearth:true});
+    const treble=20*Math.log10(harmonic(out,3100)/harmonic(out,95));
+    assert.ok(treble>-29&&treble<-13,'consonant level '+treble);
+    return treble;
+  });
+  assert.ok(balance[1]-balance[0]<9,'timbral jump '+(balance[1]-balance[0]));
+});
+test('audio correction for a slow, clearly-spoken line does not jump near the old rate boundary',()=>{
+  const seconds=secs=>finishSantaVoice(clip(24000,secs,95),'像兩片並排的小葉子呀。',{createBuffer},{matchHearth:true}).length/24000;
+  assert.ok(Math.abs(seconds(2.75)-seconds(2.81))<.065);
+  assert.ok(seconds(2.81)<2.37);
+});
