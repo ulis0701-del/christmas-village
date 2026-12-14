@@ -4,10 +4,10 @@ const path=require('node:path'),assert=require('node:assert/strict');
 const [origin='http://127.0.0.1:34832/',version='new']=process.argv.slice(2);
 const folder=process.env.QA_OUT||require('node:os').tmpdir();
 const old=version==='old';
-const table=require('../docs/assets/v20-yuletide/timing.json');
+const table=require('../docs/assets/v22-solstice/timing.json');
 const sequence=[
   ['gather',3.745],['raise',4.275],['offer',4.81],['fingers',5.61],['turn',6.043],['open',6.875],
-  ['ear',17.81],['clap',36.31],['gift',69.345],
+  ['settle',7.47],['soften',8.745],['rest',9.88],['ear',17.81],['clap',36.31],['gift',69.345],
 ];
 (async()=>{
   const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
@@ -17,7 +17,7 @@ const sequence=[
     p.on('request',r=>{if(r.url().includes('workers.dev'))errors.push('unexpected chat load')});
     p.on('pageerror',e=>errors.push(e.message));
     p.on('response',r=>{if(r.status()>=400)errors.push(r.url())});
-    await p.goto(new URL(old?'santa-v20.html':'./',origin).href,{waitUntil:'domcontentloaded',timeout:90000});
+    await p.goto(new URL(old?'santa-v21.html':'./',origin).href,{waitUntil:'domcontentloaded',timeout:90000});
     for(const s of ['entry','fence','square','sled','sidewall','porch','door']){
       await p.waitForFunction(s=>document.body.dataset.roadState===s,s,{timeout:80000});
       if(s!=='door')await p.locator('#footprints').tap();
@@ -26,7 +26,7 @@ const sequence=[
     await p.waitForFunction(()=>document.body.hasAttribute('data-closeup')&&document.querySelector('#visit').currentTime>5,null,{timeout:50000});
     const video=p.locator('#visit');
     const media=await video.evaluate(v=>{v.pause();return v.currentSrc});
-    assert(media.includes(old?'v20-yuletide/visit':'v21-carillon/visit'),media);
+    assert(media.includes(old?'v21-carillon/visit':'v22-solstice/visit'),media);
     for(const [width,height] of [[1366,768],[390,844],...old?[]:[[320,568],[768,1024],[844,390],[568,320],[1024,768],[375,667]]]){
       await p.setViewportSize({width,height});
       // Let the playback watchdog observe real forward progress between sets.
@@ -34,7 +34,7 @@ const sequence=[
       await video.evaluate(async v=>{v.playbackRate=.6;await v.play()});
       await p.waitForTimeout(920);
       await video.evaluate(v=>v.pause());
-      const beats=width===390||width===1366?sequence:[['raise',4.275],['offer',4.81],['fingers',5.61],['turn',6.043],['ear',17.81]];
+      const beats=width===390||width===1366?sequence:[['raise',4.275],['offer',4.81],['fingers',5.61],['turn',6.043],['settle',7.47],['ear',17.81]];
       for(const [label,at] of beats){
         const caption=table.captions.find(c=>c.startSec<=at&&at<c.endSec).text;
         await video.evaluate((v,t)=>v.currentTime=t,at);
