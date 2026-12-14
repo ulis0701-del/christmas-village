@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v22-solstice/timing.json');
+const timing = require('../docs/assets/v23-cadenza/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -94,7 +94,14 @@ async function go() {
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
-        window.audit = { cues: [], overflow: [], starts: [], waiting: [], playback: [] };
+        window.audit = { cues: [], overflow: [], starts: [], waiting: [], playback: [], intervals: [] };
+        const ends = [2.4, 9.1, 30, 60, 90];
+        v.addEventListener('timeupdate', () => {
+          if (!ends.length || v.currentTime < ends[0]) return;
+          const q = v.getVideoPlaybackQuality?.();
+          window.audit.intervals.push({ at: ends.shift(), time: v.currentTime,
+            frames: q?.totalVideoFrames, dropped: q?.droppedVideoFrames });
+        });
         new MutationObserver(() => {
           if (subtitle.hidden || window.audit.cues.at(-1) === subtitle.textContent) return;
           window.audit.cues.push(subtitle.textContent);
@@ -115,7 +122,10 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v22-solstice/visit.mp4') && !media.muted);
+      assert(media.src.includes('v23-cadenza/visit.mp4') && !media.muted);
+      const inRoom = () => video.evaluate(v => [v.videoWidth, v.videoHeight, v.playbackRate,
+        document.body.hasAttribute('data-entry-lens'), document.body.hasAttribute('data-by-hearth')]);
+      assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
       assert(Math.abs(media.duration - timing.durationSec) < .08);
       await snap('hello');
       await audio('greeting', [.106,.028]);
@@ -141,8 +151,8 @@ async function go() {
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
         const still=await p.locator('#visit-room-still').evaluate(elem=>elem.currentSrc||elem.src);
-        assert(still.includes('/v22-solstice/room.webp'),still);
-        assert(requests.some(path=>path.includes('/v22-solstice/matte.png')), 'stale coat cutout');
+        assert(still.includes('/v23-cadenza/room.webp'),still);
+        assert(requests.some(path=>path.includes('/v23-cadenza/matte.png')), 'stale coat cutout');
         const before=await actor.screenshot();
         await p.waitForTimeout(1490);
         const after=await actor.screenshot();
@@ -157,6 +167,7 @@ async function go() {
       const audit = await p.evaluate(() => window.audit);
       console.log('first playback', media, audit.cues.length, 'cues, waiting at', audit.waiting);
       console.log('First run playback events', audit.playback);
+      if (full) console.log('First run sampling points', audit.intervals);
       stats.push({ media, audit });
       if (full) assert.deepEqual(audit.cues, timing.captions.map(c => c.text));
       assert.deepEqual(audit.overflow, []);
@@ -188,6 +199,7 @@ async function go() {
         await p.locator('#replay').tap();
         await visit('playing', 25000);
         assert(await actor.isHidden(),'the portrait covers the replay');
+        assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
         const cue = await video.evaluate(v => v.currentTime);
         assert(cue >= 2.3 && cue <= 3.7, 'replay must become visible at the indoor cue: ' + cue);
         console.log('visible replay position', cue);

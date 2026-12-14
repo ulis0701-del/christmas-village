@@ -16,9 +16,9 @@
 
 ## 開場祝福
 
-V22 讓肩膀、手肘和手腕在招手後依序放鬆，兩手錯開時間翻掌，手指依序舒展。保留 V21 的原聲、字幕和後段祝福。[對照 V21](https://ulis0701-del.github.io/christmas-village/santa-v21.html)
+V23 讓前臂帶著手腕翻掌，拇指放鬆，無名指和小指稍晚展開。開門遮罩依影片影格更新，重播直接進入祝福。保留 1080p、30 fps、原聲與字幕。[對照 V22](https://ulis0701-del.github.io/christmas-village/santa-v22.html)
 
-目前首頁敲門後播放 1 分 45 秒的家庭祝福，全段採用 Onyx 聲線。直向手機在進屋後拉近老公公，字幕共 25 段。聽完可直接按「再聽一次」或「回村口」。[家庭祝福時間表](docs/assets/v22-solstice/timing.json)
+目前首頁敲門後播放 1 分 45 秒的家庭祝福，全段採用 Onyx 聲線。直向手機在進屋後拉近老公公，字幕共 25 段。聽完可直接按「再聽一次」或「回村口」。[家庭祝福時間表](docs/assets/v23-cadenza/timing.json)
 
 第十三版畫面對照使用的原版台詞如下。
 

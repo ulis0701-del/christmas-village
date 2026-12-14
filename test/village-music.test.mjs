@@ -9,7 +9,9 @@ test('a single accessible music control is independent of steps and the film', a
   assert.equal(html.match(/id="music-toggle"/g)?.length??0,1);
   assert.ok(/<button[^>]*id="music-toggle"[^>]*aria-pressed="false"[^>]*aria-label="背景音樂"/.test(html));
   assert.ok(html.includes('assets/v19-music/score.js'));
-  assert.ok(html.includes('assets/v19-lumiere/threshold.js')&&html.includes('snow-steps.m4a'));
+  const motion=html.match(/src="(assets\/[^"]+\/threshold\.js)\?/g);
+  assert.deepEqual(motion,['src="assets/v23-cadenza/threshold.js?']);
+  assert.ok(html.includes('snow-steps.m4a'));
 });
 test('the door and replay lower both layers before any words', async () => {
   const {mix}=await player();
