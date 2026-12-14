@@ -16,7 +16,9 @@
 
 ## 開場祝福
 
-目前首頁敲門後播放 1 分 45 秒的家庭祝福，全段採用 Onyx 聲線。直向手機在進屋後拉近老公公，字幕共 25 段。聽完可直接按「再聽一次」或「回村口」。[家庭祝福時間表](docs/assets/santa-family-onyx/timing.json)
+V21 調整了招手後雙臂落下的順序、翻掌時的手腕與袖口，以及第一句祝福的手勢。[對照 V20](https://ulis0701-del.github.io/christmas-village/santa-v20.html)
+
+目前首頁敲門後播放 1 分 45 秒的家庭祝福，全段採用 Onyx 聲線。直向手機在進屋後拉近老公公，字幕共 25 段。聽完可直接按「再聽一次」或「回村口」。[家庭祝福時間表](docs/assets/v21-carillon/timing.json)
 
 第十三版畫面對照使用的原版台詞如下。
 

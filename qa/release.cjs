@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v20-yuletide/timing.json');
+const timing = require('../docs/assets/v21-carillon/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -94,7 +94,7 @@ async function go() {
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
-        window.audit = { cues: [], overflow: [], starts: [], waiting: [] };
+        window.audit = { cues: [], overflow: [], starts: [], waiting: [], playback: [] };
         new MutationObserver(() => {
           if (subtitle.hidden || window.audit.cues.at(-1) === subtitle.textContent) return;
           window.audit.cues.push(subtitle.textContent);
@@ -103,12 +103,19 @@ async function go() {
         }).observe(subtitle, { attributes: true, childList: true });
         v.addEventListener('playing', () => window.audit.starts.push(v.currentTime));
         v.addEventListener('waiting', () => window.audit.waiting.push(v.currentTime));
+        for (const type of ['playing','waiting','stalled','ended']) {
+          v.addEventListener(type, () => {
+            const quality = v.getVideoPlaybackQuality?.();
+            window.audit.playback.push({type, time: v.currentTime, frames: quality?.totalVideoFrames,
+              dropped: quality?.droppedVideoFrames});
+          });
+        }
       });
       await p.locator('#knock').tap();
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v20-yuletide/visit.mp4') && !media.muted);
+      assert(media.src.includes('v21-carillon/visit.mp4') && !media.muted);
       assert(Math.abs(media.duration - timing.durationSec) < .08);
       await snap('hello');
       await audio('greeting', [.106,.028]);
@@ -134,8 +141,8 @@ async function go() {
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
         const still=await p.locator('#visit-room-still').evaluate(elem=>elem.currentSrc||elem.src);
-        assert(still.includes('/v20-yuletide/room.webp'),still);
-        assert(requests.some(path=>path.includes('/v20-yuletide/matte.png')), 'stale coat cutout');
+        assert(still.includes('/v21-carillon/room.webp'),still);
+        assert(requests.some(path=>path.includes('/v21-carillon/matte.png')), 'stale coat cutout');
         const before=await actor.screenshot();
         await p.waitForTimeout(1490);
         const after=await actor.screenshot();
@@ -149,6 +156,7 @@ async function go() {
       console.log('live portrait active',await actor.isVisible());
       const audit = await p.evaluate(() => window.audit);
       console.log('first playback', media, audit.cues.length, 'cues, waiting at', audit.waiting);
+      console.log('First run playback events', audit.playback);
       stats.push({ media, audit });
       if (full) assert.deepEqual(audit.cues, timing.captions.map(c => c.text));
       assert.deepEqual(audit.overflow, []);
