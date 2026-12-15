@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v24-aurora/timing.json');
+const timing = require('../docs/assets/v25-radiance/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -98,7 +98,7 @@ async function go() {
           Math.min(height-1, box.y+box.height/2));
       }
       for(const asset of ['winter.glb','shade.png','renderer.js']){
-        assert(requests.some(u=>u.includes('/v24-aurora/'+asset)),asset+' did not load');
+        assert(requests.some(u=>u.includes('/v25-radiance/'+asset)),asset+' did not load');
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
@@ -130,7 +130,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v24-aurora/visit.mp4') && !media.muted);
+      assert(media.src.includes('v25-radiance/visit.mp4') && !media.muted);
       const inRoom = () => video.evaluate(v => [v.videoWidth, v.videoHeight, v.playbackRate,
         document.body.hasAttribute('data-entry-lens'), document.body.hasAttribute('data-by-hearth')]);
       assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
@@ -159,10 +159,10 @@ async function go() {
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
         const still=await p.locator('#visit-room-still').evaluate(elem=>elem.currentSrc||elem.src);
-        assert(still.includes('/v24-aurora/room.webp'),still);
-        assert(requests.some(path=>path.includes('/v24-aurora/matte.png')), 'stale coat cutout');
+        assert(still.includes('/v25-radiance/room.webp'),still);
+        assert(requests.some(path=>path.includes('/v25-radiance/matte.png')), 'stale coat cutout');
         for(const asset of ['eyes.webp','movement.bin','hearth.webp']){
-          assert(requests.some(u=>u.includes('/v24-aurora/'+asset)),asset+' from an older face');
+          assert(requests.some(u=>u.includes('/v25-radiance/'+asset)),asset+' from an older face');
         }
         const before=await actor.screenshot();
         await p.waitForTimeout(1490);
