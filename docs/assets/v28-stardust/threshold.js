@@ -4,6 +4,7 @@
 const body=document.body
 const film=document.querySelector('#visit')
 const frame=document.querySelector('#scene-frame')
+const road=document.querySelector('#road-canvas')
 const slim=matchMedia('(max-aspect-ratio: 2/3)')
 // Finish the aperture move before the replay cue at 2.433 s.
 const arrival=2.4
@@ -17,10 +18,16 @@ const applied=new Map()
 let pending=null, generation=0, lastFrame=-1, waiting=false
 let active=false, width=0, height=0, startAspect=0, released=false
 
+// Only the dimensions, outer zoom, opacity and border belong to the stage.
+function target(name){
+  if(name==='--gate-ink'||name==='--gate-scale')return road||frame
+  if(name==='--gate-light'||name==='--edge-feather'||name==='--rim')return film
+  return frame
+}
 function put(name,value){
   if(applied.get(name)===value)return
   applied.set(name,value)
-  frame.style.setProperty(name,value)
+  target(name).style.setProperty(name,value)
 }
 function hearth(on){
   if(body.hasAttribute('data-by-hearth')===on)return
@@ -67,7 +74,7 @@ function clearEntry(){
   active=false
   lastFrame=-1
   body.removeAttribute('data-entry-lens')
-  for(const name of applied.keys())frame.style.removeProperty(name)
+  for(const name of applied.keys())target(name).style.removeProperty(name)
   applied.clear()
 }
 // Measured track of the window jamb and lantern in the wide Blender take.
@@ -112,7 +119,11 @@ function paint(mediaTime){
   const zoom=slim.matches ? 1+.32*ease(reduce.matches?1.26:.99,lastEntryFrame,time) : 1
   const softness=portrait ? .048*ease(1.27,1.67,time)*(1-ease(1.63,2.32,time)) : 0
   put('--entry-zoom',String(zoom))
-  put('--edge-feather',(100*softness)+'%')
+  // A solid video needs no intermediate mask texture before or after the fade.
+  if(softness>0){
+    if(applied.delete('--rim'))film.style.removeProperty('--rim')
+    put('--edge-feather',(100*softness)+'%')
+  }else put('--rim','none')
   put('--rim-light',String(portrait?ease(1.8,lastEntryFrame,time):0))
   put('--gate-cover',String(cover))
   put('--gate-light',String(ease(.52,1.84,time)))

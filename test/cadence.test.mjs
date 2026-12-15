@@ -25,7 +25,8 @@ function fixture({native=true,reduced=false,mask=true}={}){
     addEventListener(k,fn){events[k]=fn}
   };
   if(native)Object.assign(film,{requestVideoFrameCallback:enqueue,cancelVideoFrameCallback:cancel});
-  const doc={body,hidden:false,querySelector:s=>s==='#visit'?film:frame,addEventListener(k,fn){events[k]=fn}};
+  const road={style:{setProperty(k,v){this[k]=v},removeProperty(k){delete this[k]}}};
+  const doc={body,hidden:false,querySelector:s=>s==='#visit'?film:s==='#road-canvas'?road:frame,addEventListener(k,fn){events[k]=fn}};
   const observer=k=>class{constructor(fn){events[k]=fn}observe(){}};
   vm.runInNewContext(source,{document:doc,
     matchMedia:q=>({matches:q.includes('aspect')?true:reduced}),
@@ -38,7 +39,7 @@ function fixture({native=true,reduced=false,mask=true}={}){
     for(const fn of jobs)fn(1000*t,{mediaTime:pts});
     assert.ok(pending.size<=1);
   };
-  return {film,style,frame,body,doc,counts,events,pending,attrs,step};
+  return {film,road,style,frame,body,doc,counts,events,pending,attrs,step};
 }
 
 test('door aligns to the displayed frame, ignores duplicates and finishes the zoom',()=>{
@@ -124,7 +125,7 @@ test('rotate repaints even when paused, reduced motion and unmasked paths finish
   assert.equal(g.style.get('--gate-cover'),'0');
   const h=fixture({mask:false});h.step(.67);
   assert.equal(h.style.get('--gate-cover'),'0');
-  assert.ok(!h.style.has('--gate-ink'));
+  assert.equal(h.road.style['--gate-ink'],undefined);
 });
 test('during the knock, rotating back must not flash the old outdoor canvas',()=>{
   const f=fixture(); f.step(.82);
@@ -144,4 +145,22 @@ test('transient zero size must not collapse the doorway or poison its projection
   assert.deepEqual(f.style,before);
   f.frame.clientWidth=390; f.frame.clientHeight=844; f.events.resize();
   assert.deepEqual(f.style,before);
+});
+
+test('jamb, scale and film shading remain local and release at the indoor cue',()=>{
+  const f=fixture();
+  f.step(1.15);
+  assert.match(f.road.style['--gate-ink'],/linear-gradient/);
+  assert.match(f.road.style['--gate-scale'],/translate/);
+  assert(+f.film.style['--gate-light']>0);
+  assert.equal(f.film.style['--rim'],'none');
+  f.step(1.55);
+  assert.equal(f.film.style['--rim'],undefined);
+  assert(parseFloat(f.film.style['--edge-feather'])>0);
+  for(const k of ['--gate-scale','--gate-ink','--gate-light','--edge-feather'])assert(!f.style.has(k));
+  f.step(2.39);
+  assert.equal(f.film.style['--rim'],'none');
+  f.step(2.43);
+  for(const layer of [f.road,f.film])assert.equal(Object.keys(layer.style).filter(k=>k.startsWith('--')).length,0);
+  assert.equal(f.style.size,0);
 });

@@ -22,15 +22,16 @@ const [url,label='cadence',compare]=process.argv.slice(2);
   }
   await p.evaluate(()=>{
     const v=document.getElementById('visit'),scene=document.getElementById('scene-frame');
-    const audit=window.cadence={ticks:[],frames:[],styleWrites:0,stylesAfter:0,bodyWrites:0,wait:[],samples:[]};
+    const audit=window.cadence={ticks:[],frames:[],styleWrites:0,localWrites:0,stylesAfter:0,bodyWrites:0,wait:[],samples:[]};
     const cue=[0,1.85,2.65,3.35,4.95,6.6,8.06,10.5,12];
     let running=false;
     const observe=new MutationObserver(items=>{
        for(const it of items)if(it.target===scene){
           if(v.currentTime<2.65)audit.styleWrites++;else audit.stylesAfter++;
-       }else audit.bodyWrites++;
+       }else if(it.target===document.body)audit.bodyWrites++;else audit.localWrites++;
     });
     observe.observe(scene,{attributes:true,attributeFilter:['style']});
+    for(const layer of [v,document.getElementById('road-canvas')])observe.observe(layer,{attributes:true,attributeFilter:['style']});
     observe.observe(document.body,{attributes:true,attributeFilter:['data-entry-lens','data-by-hearth']});
     function vsync(t){ if(running){audit.ticks.push(t);requestAnimationFrame(vsync)} }
     function show(_,m){
@@ -61,7 +62,7 @@ const [url,label='cadence',compare]=process.argv.slice(2);
   const {ticks,frames}=raw;
   const line=frames.filter(([t])=>t>=3.2&&t<8.8);
   const gaps=line.slice(1).map(([t],i)=>Math.round(30*(t-line[i][0]))-1);
-  const summary={styleWrites:raw.styleWrites,bodyWrites:raw.bodyWrites,cssAfter:raw.stylesAfter,
+  const summary={styleWrites:raw.styleWrites,localWrites:raw.localWrites,bodyWrites:raw.bodyWrites,cssAfter:raw.stylesAfter,
    hz:1000*(ticks.length-1)/(ticks.at(-1)-ticks[0]),callbacks:frames.length,gesture:line.length,
    gestureGaps:gaps.reduce((a,b)=>a+Math.max(0,b),0),last:raw.samples.at(-1),wait:raw.wait};
   console.log(label,JSON.stringify(summary));
@@ -71,7 +72,7 @@ const [url,label='cadence',compare]=process.argv.slice(2);
   assert.equal(raw.state,'playing');
   assert(!raw.entry&&raw.caption);
   if(compare!=='reference'){
-    assert(raw.styleWrites<300,'too many doorway style changes');
+    assert(raw.styleWrites<140&&raw.styleWrites+raw.localWrites<300,'too many doorway style changes');
     assert(raw.bodyWrites<10,'repeated body attribute changes');
     assert(raw.uri.includes('/v28-stardust/visit.mp4'));
   }
