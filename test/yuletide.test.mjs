@@ -14,26 +14,27 @@ test('after the film the same costume and a registered mouth are ready for conve
   const track=new URL('assets/'+media+'/',docs);
   const room=new URL('assets/'+portrait+'/',docs);
   assert.equal(new URL(timing.poster,track).href,new URL('room.webp',room).href);
-  assert.equal(room.href,track.href,'the film and the waiting portrait must share the wardrobe');
+  assert.equal(portrait,'v28-stardust','reuse the identical final frame and speech atlas');
   const prior=await json('assets/v19-lumiere/timing.json');
   for(const field of ['captions','replayStartSec','frameCount','fps','durationSec']){
     assert.deepEqual(timing[field],prior[field]);
   }
-  for (const name of ['room.webp','matte.png',timing.video]) assert((await stat(new URL(name,room))).size>1000);
+  for (const name of [timing.video,'light.mp4']) assert((await stat(new URL(name,track))).size>1000);
+  for (const name of ['room.webp','matte.png']) assert((await stat(new URL(name,room))).size>1000);
   assert.deepEqual(await readFile(new URL('frame.json',room)),await readFile(new URL('assets/v15-santa/frame.json',docs)));
   // The mouth must retain the framing contract while using the new beard.
   const poses=await readFile(new URL('poses.webp',room));
   assert.equal(createHash('sha256').update(poses).digest('hex'),'f678f9fde1b86cb2b6f97b47b0ac025a172efa36ae625f1f56821925e0cefdab');
-  const meta=await json('assets/'+media+'/frame.json');
+  const meta=await json('assets/'+portrait+'/frame.json');
   assert.deepEqual(meta,{stage:[1920,1080],rect:[733,494,455,422]});
   assert.equal((await stat(new URL('movement.bin',room))).size,241*136*28);
-  assert(page.includes('assets/'+media+'/presence.js?'));
-  const live=await text('assets/'+media+'/presence.js');
+  assert(page.includes('assets/'+portrait+'/presence.js?'));
+  const live=await text('assets/'+portrait+'/presence.js');
   assert(live.includes('688.,259.') && live.includes('528.,220.'));
   assert(live.includes("asset('movement.bin')"));
 });
 test('Stardust has a clean Holly rollback, a light atlas, six batches of roadside ornaments and an independent door leaf',async()=>{
-  const page=await text('index.html'),fallback=await text('santa-v27.html');
+  const page=await text('santa-v28.html'),fallback=await text('santa-v27.html');
   assert(page.includes('v28-stardust/renderer.js?'));
   assert(page.includes('data-visit-media="v28-stardust"'));
   assert(fallback.includes('assets/v26-nocturne/renderer.js?'));
@@ -52,4 +53,16 @@ test('Stardust has a clean Holly rollback, a light atlas, six batches of roadsid
   const png=await readFile(new URL('assets/v28-stardust/shade.png',docs));
   assert.equal(png.readUInt8(25),6,'RGBA includes the paper lantern pools');
   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1152,816]);
+});test('Winterglove keeps the full Stardust rollback and one shared portrait',async()=>{
+  const page=await text('index.html'),rollback=await text('santa-v28.html');
+  assert(page.includes('v29-winterglove/renderer.js?'));
+  assert(page.includes('data-visit-compact data-visit-media="v29-winterglove"'));
+  assert(!rollback.includes('v29-winterglove'));
+  const current=await json('assets/v29-winterglove/timing.json');
+  const old=await json('assets/v28-stardust/timing.json');
+  assert.deepEqual({...current,poster:old.poster},old);
+  const [high,light,previous]=await Promise.all(['v29-winterglove/visit','v29-winterglove/light','v28-stardust/visit']
+    .map(async file=>(await stat(new URL('assets/'+file+'.mp4',docs))).size));
+  assert(high<previous*.74,'high resolution file budget');
+  assert(light<previous*.29,'slow connection file budget');
 });

@@ -3,12 +3,18 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v28-stardust/timing.json');
+const timing = require('../docs/assets/v29-winterglove/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
 const webkit = process.env.QA_ENGINE === 'webkit';
 const phone = process.env.QA_PHONE === '1';
+const compact = process.env.QA_COMPACT === '1';
+const rendition = compact ? 'light' : 'visit';
+// Windows WebKit exposes the scaled presentation surface after playback
+// starts. Check the intrinsic resolution on loadedmetadata, then verify the
+// native 1920x1080 stage fit separately on that engine.
+const expectedRoom = compact && !webkit ? [1024,576,1,false,true] : [1920,1080,1,false,true];
 const music = webkit ? null : require('./music.cjs');
 const states = ['entry', 'fence', 'square', 'sled', 'sidewall', 'porch', 'door'];
 
@@ -21,6 +27,15 @@ async function go() {
       hasTouch: true, isMobile: phone,
     });
     const errors = [], requests = [], stats = [];
+    // An opt-in data-saving client exercises the compact asset with the same
+    // door, captions, WebKit replay seek, chat guard and portrait handover.
+    if (compact) await p.addInitScript(() => Object.defineProperty(navigator, 'connection',
+      { configurable: true, value: { saveData: true } }));
+    await p.addInitScript(() => {
+      document.addEventListener('loadedmetadata', ({target:v}) => {
+        if (v.id==='visit') window.visitNative=[v.videoWidth,v.videoHeight];
+      },true);
+    });
     if (music) await music.probe(p);
     async function audio(label, gains, suspended = false) {
       if (!music) return;
@@ -98,7 +113,7 @@ async function go() {
           Math.min(height-1, box.y+box.height/2));
       }
       for(const asset of ['winter.glb','shade.png','renderer.js','keepsakes.glb']){
-        assert(requests.some(u=>u.includes('/v28-stardust/'+asset)),asset+' did not load');
+        assert(requests.some(u=>u.includes((asset==='renderer.js'?'/v29-winterglove/':'/v28-stardust/')+asset)),asset+' did not load');
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
@@ -130,10 +145,13 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v28-stardust/visit.mp4') && !media.muted);
+      assert(media.src.includes('v29-winterglove/'+rendition+'.mp4') && !media.muted);
+      const native = await p.evaluate(() => window.visitNative);
+      console.log('intrinsic',native,'playing',media.src);
+      assert.deepEqual(native,compact?[1024,576]:[1920,1080]);
       const inRoom = () => video.evaluate(v => [v.videoWidth, v.videoHeight, v.playbackRate,
         document.body.hasAttribute('data-entry-lens'), document.body.hasAttribute('data-by-hearth')]);
-      assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
+      assert.deepEqual(await inRoom(), expectedRoom);
       assert(Math.abs(media.duration - timing.durationSec) < .08);
       await snap('hello');
       await audio('greeting', [.106,.028]);
@@ -236,7 +254,7 @@ async function go() {
         await p.locator('#replay').tap();
         await visit('playing', 25000);
         assert(await actor.isHidden(),'the portrait covers the replay');
-        assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
+        assert.deepEqual(await inRoom(), expectedRoom);
         const cue = await video.evaluate(v => v.currentTime);
         assert(cue >= 2.3 && cue <= 3.7, 'replay must become visible at the indoor cue: ' + cue);
         console.log('visible replay position', cue);
