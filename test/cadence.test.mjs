@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../docs/assets/v25-radiance/threshold.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../docs/assets/v26-nocturne/threshold.js',import.meta.url),'utf8');
 
 function fixture({native=true,reduced=false,mask=true}={}){
   const pending=new Map(),style=new Map(),attrs=new Set(),events={};
@@ -125,4 +125,23 @@ test('rotate repaints even when paused, reduced motion and unmasked paths finish
   const h=fixture({mask:false});h.step(.67);
   assert.equal(h.style.get('--gate-cover'),'0');
   assert.ok(!h.style.has('--gate-ink'));
+});
+test('during the knock, rotating back must not flash the old outdoor canvas',()=>{
+  const f=fixture(); f.step(.82);
+  f.frame.clientWidth=844; f.frame.clientHeight=390; f.events.resize();
+  assert.equal(f.style.get('--gate-cover'),'0');
+  f.frame.clientWidth=390; f.frame.clientHeight=844; f.events.resize();
+  f.step(.98);
+  assert.equal(f.style.get('--gate-cover'),'0');
+  f.body.dataset.visitState='exterior'; f.events.state();
+  f.film.currentTime=0; f.body.dataset.visitState='playing'; f.events.state();
+  assert.equal(f.style.get('--gate-cover'),'1');
+});
+test('transient zero size must not collapse the doorway or poison its projection',()=>{
+  const f=fixture(); f.step(.82);
+  const before=new Map(f.style);
+  f.frame.clientWidth=0; f.frame.clientHeight=0; f.events.resize();
+  assert.deepEqual(f.style,before);
+  f.frame.clientWidth=390; f.frame.clientHeight=844; f.events.resize();
+  assert.deepEqual(f.style,before);
 });
