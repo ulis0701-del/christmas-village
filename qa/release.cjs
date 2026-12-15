@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v27-holly/timing.json');
+const timing = require('../docs/assets/v28-stardust/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -97,8 +97,8 @@ async function go() {
         await p.touchscreen.tap(Math.max(1, Math.min(width-1, box.x+box.width/2)),
           Math.min(height-1, box.y+box.height/2));
       }
-      for(const asset of ['winter.glb','shade.png','renderer.js']){
-        assert(requests.some(u=>u.includes('/v26-nocturne/'+asset)),asset+' did not load');
+      for(const asset of ['winter.glb','shade.png','renderer.js','keepsakes.glb']){
+        assert(requests.some(u=>u.includes('/v28-stardust/'+asset)),asset+' did not load');
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
@@ -130,7 +130,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v27-holly/visit.mp4') && !media.muted);
+      assert(media.src.includes('v28-stardust/visit.mp4') && !media.muted);
       const inRoom = () => video.evaluate(v => [v.videoWidth, v.videoHeight, v.playbackRate,
         document.body.hasAttribute('data-entry-lens'), document.body.hasAttribute('data-by-hearth')]);
       assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
@@ -159,10 +159,10 @@ async function go() {
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
         const still=await p.locator('#visit-room-still').evaluate(elem=>elem.currentSrc||elem.src);
-        assert(still.includes('/v27-holly/room.webp'),still);
-        assert(requests.some(path=>path.includes('/v27-holly/matte.png')), 'stale coat cutout');
+        assert(still.includes('/v28-stardust/room.webp'),still);
+        assert(requests.some(path=>path.includes('/v28-stardust/matte.png')), 'stale coat cutout');
         for(const asset of ['eyes.webp','movement.bin','hearth.webp']){
-          assert(requests.some(u=>u.includes('/v27-holly/'+asset)),asset+' from an older face');
+          assert(requests.some(u=>u.includes('/v28-stardust/'+asset)),asset+' from an older face');
         }
         const before=await actor.screenshot();
         await p.waitForTimeout(1490);
@@ -189,12 +189,38 @@ async function go() {
         for (const id of ['#replay','#reset-road','#adult-chat','#santa-mouth']) await visibleTarget(id, true);
         await snap('menu'+w);
         if (music) await visibleTarget('#music-toggle', true);
+        if (w === 320) {
+          // Observe in the same event loop as the tap. A slow layout or a
+          // WebKit round trip can outlast the entire 650 ms guard.
+          await p.evaluate(() => {
+            const consent = document.querySelector('#voice-consent');
+            const notice = document.querySelector('#voice-notice');
+            const guard = window.entryGuard = {};
+            document.querySelector('#santa-mouth').addEventListener('click', () => {
+              guard.tap = performance.now();
+            }, { capture: true, once: true });
+            const watch = new MutationObserver(() => {
+              if (!notice.open) return;
+              guard.disabledAtOpen ??= consent.disabled;
+              if (!consent.disabled) {
+                guard.ms = performance.now() - guard.tap;
+                watch.disconnect();
+              }
+            });
+            watch.observe(consent, { attributeFilter: ['disabled'] });
+            watch.observe(notice, { attributeFilter: ['open'] });
+          });
+        }
         await p.locator('#santa-mouth').tap();
         await p.locator('#voice-notice[open]').waitFor({timeout: 5000});
         await visibleTarget('#voice-consent', true);
         if (w === 320) {
-          assert(await p.locator('#voice-consent').isDisabled(), 'guard against a rapid second tap');
           await p.locator('#voice-consent:enabled').waitFor({ timeout: 3000 });
+          const guard = await p.evaluate(() => window.entryGuard);
+          console.log('rapid tap guard', guard);
+          assert.equal(guard.disabledAtOpen, true, 'guard against a rapid second tap');
+          assert(guard.ms >= 630, 'consent enabled too early: ' + guard.ms);
+          stats.push({ guard });
           await snap('notice');
           await audio('notice', [0,0], true);
         }
