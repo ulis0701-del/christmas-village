@@ -14,7 +14,7 @@ const out=process.env.QA_OUT||require('node:os').tmpdir();
     p.on('console',m=>{if(m.type()==='error'||/decorations unavailable|GL_INVALID|WebGL: INVALID/.test(m.text()))failures.push(m.text().slice(0,384))});
     p.on('response',r=>{if(r.status()>=400 || r.url().includes('workers.dev'))failures.push(r.url());assets.add(new URL(r.url()).pathname.split('/').pop())});
     const snap=s=>p.screenshot({path:path.join(out,tag+'-'+s+'.jpg'),quality:95});
-    await p.goto(new URL(old?'santa-v28.html':'./',url).href,{waitUntil:'domcontentloaded',timeout:90000});
+    await p.goto(new URL(old?'santa-v29.html':'./',url).href,{waitUntil:'domcontentloaded',timeout:90000});
     const itinerary=['entry','fence','square','sled','sidewall','porch','door'];
     const props=['snowman','present','letter','bunny','robin','tree'];
     for(const [i,s] of itinerary.entries()){
@@ -44,7 +44,7 @@ const out=process.env.QA_OUT||require('node:os').tmpdir();
       await snap('stuck');
       throw e;
     }
-    assert((await video.evaluate(v=>v.currentSrc)).includes(old?'/v28-stardust/visit.mp4':'/v29-winterglove/visit.mp4'));
+    assert((await video.evaluate(v=>v.currentSrc)).includes(old?'/v29-winterglove/visit.mp4':'/v30-snowbell/visit.mp4'));
     for(const [t,caption] of [[.937,'ajar'],[1.225,'swing'],[1.58,'opening'],[2.46,'raise'],[2.67,'unfurl'],[2.91,'wave'],[3.102,'palm'],[4.228,'gather'],[4.533,'settle'],[4.922,'roll'],[5.613,'welcome'],[6.98,'eyes'],[7.36,'offer'],[16.012,'closed'],[9.8,'smile']]){
       await video.evaluate((v,at)=>{v.pause();v.currentTime=at},t);
       await p.waitForFunction(t=>{const v=document.querySelector('#visit');return !v.seeking&&Math.abs(v.currentTime-t)<.03&&v.readyState>=2},t,{timeout:18000});

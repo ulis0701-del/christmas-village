@@ -53,8 +53,9 @@ test('Stardust has a clean Holly rollback, a light atlas, six batches of roadsid
   const png=await readFile(new URL('assets/v28-stardust/shade.png',docs));
   assert.equal(png.readUInt8(25),6,'RGBA includes the paper lantern pools');
   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1152,816]);
-});test('Winterglove keeps the full Stardust rollback and one shared portrait',async()=>{
-  const page=await text('index.html'),rollback=await text('santa-v28.html');
+});
+test('Winterglove keeps the full Stardust rollback and one shared portrait',async()=>{
+  const page=await text('santa-v29.html'),rollback=await text('santa-v28.html');
   assert(page.includes('v29-winterglove/renderer.js?'));
   assert(page.includes('data-visit-compact data-visit-media="v29-winterglove"'));
   assert(!rollback.includes('v29-winterglove'));
@@ -65,4 +66,16 @@ test('Stardust has a clean Holly rollback, a light atlas, six batches of roadsid
     .map(async file=>(await stat(new URL('assets/'+file+'.mp4',docs))).size));
   assert(high<previous*.74,'high resolution file budget');
   assert(light<previous*.29,'slow connection file budget');
+});
+
+test('Snowbell keeps the V29 restoration page and the voice and replay cues',async()=>{
+  const page=await text('index.html'), prior=await text('santa-v29.html');
+  assert.equal(page,prior.replace('v29-winterglove/renderer.js?v=2','v30-snowbell/renderer.js?v=1')
+    .replace('data-visit-media="v29-winterglove"','data-visit-media="v30-snowbell"'));
+  assert.deepEqual(await json('assets/v30-snowbell/timing.json'),await json('assets/v29-winterglove/timing.json'));
+  for (const file of ['visit.mp4','light.mp4']){
+    const [fresh,old]=await Promise.all(['v30-snowbell','v29-winterglove'].map(async v=>
+      (await stat(new URL('assets/'+v+'/'+file,docs))).size));
+    assert(fresh<old*(file==='light.mp4'?.99:1.02));
+  }
 });

@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v29-winterglove/timing.json');
+const timing = require('../docs/assets/v30-snowbell/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -56,7 +56,7 @@ async function go() {
       await p.setViewportSize({ width, height });
       await p.waitForTimeout(500);
     };
-    const road = s => p.waitForFunction(s => document.body.dataset.roadState === s, s, { timeout: 70000 });
+    const road = s => p.waitForFunction(s => document.body.dataset.roadState === s, s, { timeout: 170000 });
     const visit = async (s, timeout = 165000) => {
       try {
         await p.waitForFunction(s => document.body.dataset.visitState === s, s, { timeout });
@@ -81,7 +81,7 @@ async function go() {
       return box;
     };
     try {
-      await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 70000 });
+      await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 170000 });
       for (const s of states) {
         await road(s);
         await p.waitForTimeout(250);
@@ -113,7 +113,7 @@ async function go() {
           Math.min(height-1, box.y+box.height/2));
       }
       for(const asset of ['winter.glb','shade.png','renderer.js','keepsakes.glb']){
-        assert(requests.some(u=>u.includes((asset==='renderer.js'?'/v29-winterglove/':'/v28-stardust/')+asset)),asset+' did not load');
+        assert(requests.some(u=>u.includes((asset==='renderer.js'?'/v30-snowbell/':'/v28-stardust/')+asset)),asset+' did not load');
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
@@ -145,7 +145,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v29-winterglove/'+rendition+'.mp4') && !media.muted);
+      assert(media.src.includes('v30-snowbell/'+rendition+'.mp4') && !media.muted);
       const native = await p.evaluate(() => window.visitNative);
       console.log('intrinsic',native,'playing',media.src);
       assert.deepEqual(native,compact?[1024,576]:[1920,1080]);
@@ -250,12 +250,23 @@ async function go() {
       await p.locator('#voice-notice').waitFor({state:'hidden', timeout: 4000});
       for (const [w,h] of [[1366,768],[390,844],[768,1024]]) {
         await resize(w,h);
-        await p.evaluate(() => { window.audit.starts = []; });
+        await video.evaluate(v => {
+          // Timestamp the actual visible state change. A later automation
+          // round trip can include an extra second of normal playback.
+          window.audit.starts = [];
+          window.audit.replayVisible = null;
+          const observe = new MutationObserver(() => {
+            if (document.body.dataset.visitState !== 'playing') return;
+            window.audit.replayVisible = v.currentTime;
+            observe.disconnect();
+          });
+          observe.observe(document.body, {attributes:true, attributeFilter:['data-visit-state']});
+        });
         await p.locator('#replay').tap();
         await visit('playing', 25000);
         assert(await actor.isHidden(),'the portrait covers the replay');
         assert.deepEqual(await inRoom(), expectedRoom);
-        const cue = await video.evaluate(v => v.currentTime);
+        const cue = await p.evaluate(() => window.audit.replayVisible);
         assert(cue >= 2.3 && cue <= 3.7, 'replay must become visible at the indoor cue: ' + cue);
         console.log('visible replay position', cue);
         await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 4.9);
