@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v23-cadenza/timing.json');
+const timing = require('../docs/assets/v24-aurora/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -29,6 +29,11 @@ async function go() {
       return sample;
     }
     p.on('pageerror', e => errors.push(e.message));
+    p.on('console', m => {
+      if (/THREE\.WebGLProgram: Shader Error|WebGL: INVALID_OPERATION|Winter decorations unavailable/.test(m.text())) {
+        errors.push(m.text().slice(0,480));
+      }
+    });
     p.on('request', r => { if (r.url().startsWith('http')) requests.push(r.url()); });
     p.on('response', r => { if (r.status() >= 400) errors.push([r.status(), r.url()]); });
     const snap = name => p.screenshot({ path: path.join(dir, tag + '-' + name + '.jpg'), quality: 90 });
@@ -92,6 +97,9 @@ async function go() {
         await p.touchscreen.tap(Math.max(1, Math.min(width-1, box.x+box.width/2)),
           Math.min(height-1, box.y+box.height/2));
       }
+      for(const asset of ['winter.glb','shade.png','renderer.js']){
+        assert(requests.some(u=>u.includes('/v24-aurora/'+asset)),asset+' did not load');
+      }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
         window.audit = { cues: [], overflow: [], starts: [], waiting: [], playback: [], intervals: [] };
@@ -122,7 +130,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v23-cadenza/visit.mp4') && !media.muted);
+      assert(media.src.includes('v24-aurora/visit.mp4') && !media.muted);
       const inRoom = () => video.evaluate(v => [v.videoWidth, v.videoHeight, v.playbackRate,
         document.body.hasAttribute('data-entry-lens'), document.body.hasAttribute('data-by-hearth')]);
       assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
@@ -151,8 +159,11 @@ async function go() {
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
         const still=await p.locator('#visit-room-still').evaluate(elem=>elem.currentSrc||elem.src);
-        assert(still.includes('/v23-cadenza/room.webp'),still);
-        assert(requests.some(path=>path.includes('/v23-cadenza/matte.png')), 'stale coat cutout');
+        assert(still.includes('/v24-aurora/room.webp'),still);
+        assert(requests.some(path=>path.includes('/v24-aurora/matte.png')), 'stale coat cutout');
+        for(const asset of ['eyes.webp','movement.bin','hearth.webp']){
+          assert(requests.some(u=>u.includes('/v24-aurora/'+asset)),asset+' from an older face');
+        }
         const before=await actor.screenshot();
         await p.waitForTimeout(1490);
         const after=await actor.screenshot();
