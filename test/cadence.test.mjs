@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../docs/assets/v26-nocturne/threshold.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../docs/assets/v27-holly/threshold.js',import.meta.url),'utf8');
 
 function fixture({native=true,reduced=false,mask=true}={}){
   const pending=new Map(),style=new Map(),attrs=new Set(),events={};

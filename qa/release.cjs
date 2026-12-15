@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v26-nocturne/timing.json');
+const timing = require('../docs/assets/v27-holly/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -130,7 +130,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v26-nocturne/visit.mp4') && !media.muted);
+      assert(media.src.includes('v27-holly/visit.mp4') && !media.muted);
       const inRoom = () => video.evaluate(v => [v.videoWidth, v.videoHeight, v.playbackRate,
         document.body.hasAttribute('data-entry-lens'), document.body.hasAttribute('data-by-hearth')]);
       assert.deepEqual(await inRoom(), [1920,1080,1,false,true]);
@@ -159,10 +159,10 @@ async function go() {
       if(!webkit){
         await actor.waitFor({state:'visible',timeout:15000});
         const still=await p.locator('#visit-room-still').evaluate(elem=>elem.currentSrc||elem.src);
-        assert(still.includes('/v26-nocturne/room.webp'),still);
-        assert(requests.some(path=>path.includes('/v26-nocturne/matte.png')), 'stale coat cutout');
+        assert(still.includes('/v27-holly/room.webp'),still);
+        assert(requests.some(path=>path.includes('/v27-holly/matte.png')), 'stale coat cutout');
         for(const asset of ['eyes.webp','movement.bin','hearth.webp']){
-          assert(requests.some(u=>u.includes('/v26-nocturne/'+asset)),asset+' from an older face');
+          assert(requests.some(u=>u.includes('/v27-holly/'+asset)),asset+' from an older face');
         }
         const before=await actor.screenshot();
         await p.waitForTimeout(1490);

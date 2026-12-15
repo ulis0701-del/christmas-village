@@ -23,7 +23,7 @@ test('after the film the same costume and a registered mouth are ready for conve
   assert.deepEqual(await readFile(new URL('frame.json',room)),await readFile(new URL('assets/v15-santa/frame.json',docs)));
   // The mouth must retain the framing contract while using the new beard.
   const poses=await readFile(new URL('poses.webp',room));
-  assert.equal(createHash('sha256').update(poses).digest('hex'),'524efbd3de902943c42914822c048c068ab12702d924634b4a88691675f5d5cb');
+  assert.equal(createHash('sha256').update(poses).digest('hex'),'da0648b79829b36b50e319402a44660ef8c253eb305fbf9cbbc3e2410f43de40');
   const meta=await json('assets/'+media+'/frame.json');
   assert.deepEqual(meta,{stage:[1920,1080],rect:[733,494,455,422]});
   assert.equal((await stat(new URL('movement.bin',room))).size,241*136*28);
@@ -32,11 +32,11 @@ test('after the film the same costume and a registered mouth are ready for conve
   assert(live.includes('688.,259.') && live.includes('528.,220.'));
   assert(live.includes("asset('movement.bin')"));
 });
-test('Nocturne uses its own 3D scenery, clean HTML rollback, and six batches of roadside ornaments and an independent door leaf',async()=>{
-  const page=await text('index.html'),fallback=await text('santa-v25.html');
+test('Holly reuses the verified Nocturne scenery, clean HTML rollback, and six batches of roadside ornaments and an independent door leaf',async()=>{
+  const page=await text('index.html'),fallback=await text('santa-v26.html');
   assert(page.includes('v26-nocturne/renderer.js?'));
-  assert(fallback.includes('data-visit-media="v25-radiance"'));
-  assert(!fallback.includes('v26-nocturne'));
+  assert(fallback.includes('data-visit-media="v26-nocturne"'));
+  assert(!fallback.includes('v27-holly'));
   const glb=await readFile(new URL('assets/v26-nocturne/winter.glb',docs));
   assert.equal(glb.toString('ascii',0,4),'glTF');
   assert.equal(glb.readUInt32LE(8),glb.length);

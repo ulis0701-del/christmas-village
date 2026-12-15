@@ -73,7 +73,7 @@ const [url,label='cadence',compare]=process.argv.slice(2);
   if(compare!=='reference'){
     assert(raw.styleWrites<300,'too many doorway style changes');
     assert(raw.bodyWrites<10,'repeated body attribute changes');
-    assert(raw.uri.includes('/v26-nocturne/visit.mp4'));
+    assert(raw.uri.includes('/v27-holly/visit.mp4'));
   }
  }finally{await br.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
