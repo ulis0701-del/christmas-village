@@ -3,7 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const pw = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const timing = require('../docs/assets/v30-snowbell/timing.json');
+const timing = require('../docs/assets/v31-evergreen/timing.json');
 const [tag = 'qa', url = 'https://ulis0701-del.github.io/christmas-village/', mode] = process.argv.slice(2);
 const full = mode === 'full';
 const dir = process.env.QA_OUT || require('node:os').tmpdir();
@@ -113,7 +113,7 @@ async function go() {
           Math.min(height-1, box.y+box.height/2));
       }
       for(const asset of ['winter.glb','shade.png','renderer.js','keepsakes.glb']){
-        assert(requests.some(u=>u.includes((asset==='renderer.js'?'/v30-snowbell/':'/v28-stardust/')+asset)),asset+' did not load');
+        assert(requests.some(u=>u.includes((asset==='renderer.js'?'/v31-evergreen/':'/v28-stardust/')+asset)),asset+' did not load');
       }
       await video.evaluate(v => {
         const subtitle = document.querySelector('#santa-subtitle');
@@ -145,7 +145,7 @@ async function go() {
       await visit('playing');
       await p.waitForFunction(() => document.querySelector('#visit').currentTime >= 5);
       const media = await video.evaluate(v => ({ muted: v.muted, duration: v.duration, src: v.currentSrc }));
-      assert(media.src.includes('v30-snowbell/'+rendition+'.mp4') && !media.muted);
+      assert(media.src.includes('v31-evergreen/'+rendition+'.mp4') && !media.muted);
       const native = await p.evaluate(() => window.visitNative);
       console.log('intrinsic',native,'playing',media.src);
       assert.deepEqual(native,compact?[1024,576]:[1920,1080]);

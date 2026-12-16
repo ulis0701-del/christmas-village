@@ -4,7 +4,7 @@ const path=require('node:path'),assert=require('node:assert/strict');
 const [origin='http://127.0.0.1:34832/',version='new']=process.argv.slice(2);
 const folder=process.env.QA_OUT||require('node:os').tmpdir();
 const old=version==='old';
-const table=require('../docs/assets/v30-snowbell/timing.json');
+const table=require('../docs/assets/v31-evergreen/timing.json');
 const sequence=[
   ['gather',3.745],['raise',4.275],['offer',4.81],['fingers',5.61],['turn',6.043],['open',6.875],
   ['settle',7.47],['soften',8.745],['rest',9.88],['ear',17.81],['clap',36.31],['gift',69.345],
@@ -17,7 +17,7 @@ const sequence=[
     p.on('request',r=>{if(r.url().includes('workers.dev'))errors.push('unexpected chat load')});
     p.on('pageerror',e=>errors.push(e.message));
     p.on('response',r=>{if(r.status()>=400)errors.push(r.url())});
-    await p.goto(new URL(old?'santa-v29.html':'./',origin).href,{waitUntil:'domcontentloaded',timeout:90000});
+    await p.goto(new URL(old?'santa-v30.html':'./',origin).href,{waitUntil:'domcontentloaded',timeout:90000});
     for(const s of ['entry','fence','square','sled','sidewall','porch','door']){
       await p.waitForFunction(s=>document.body.dataset.roadState===s,s,{timeout:80000});
       if(s!=='door')await p.locator('#footprints').tap();
@@ -26,7 +26,7 @@ const sequence=[
     await p.waitForFunction(()=>document.body.hasAttribute('data-closeup')&&document.querySelector('#visit').currentTime>5,null,{timeout:50000});
     const video=p.locator('#visit');
     const media=await video.evaluate(v=>{v.pause();return v.currentSrc});
-    assert(media.includes(old?'v29-winterglove/visit':'v30-snowbell/visit'),media);
+    assert(media.includes(old?'v30-snowbell/visit':'v31-evergreen/visit'),media);
     for(const [width,height] of [[1366,768],[390,844],...old?[]:[[320,568],[768,1024],[844,390],[568,320],[1024,768],[375,667]]]){
       await p.setViewportSize({width,height});
       // Let the playback watchdog observe real forward progress between sets.

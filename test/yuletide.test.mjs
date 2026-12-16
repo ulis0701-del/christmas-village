@@ -69,7 +69,7 @@ test('Winterglove keeps the full Stardust rollback and one shared portrait',asyn
 });
 
 test('Snowbell keeps the V29 restoration page and the voice and replay cues',async()=>{
-  const page=await text('index.html'), prior=await text('santa-v29.html');
+  const page=await text('santa-v30.html'), prior=await text('santa-v29.html');
   assert.equal(page,prior.replace('v29-winterglove/renderer.js?v=2','v30-snowbell/renderer.js?v=1')
     .replace('data-visit-media="v29-winterglove"','data-visit-media="v30-snowbell"'));
   assert.deepEqual(await json('assets/v30-snowbell/timing.json'),await json('assets/v29-winterglove/timing.json'));
@@ -77,5 +77,17 @@ test('Snowbell keeps the V29 restoration page and the voice and replay cues',asy
     const [fresh,old]=await Promise.all(['v30-snowbell','v29-winterglove'].map(async v=>
       (await stat(new URL('assets/'+v+'/'+file,docs))).size));
     assert(fresh<old*(file==='light.mp4'?.99:1.02));
+  }
+});
+
+test('Evergreen retains the complete Snowbell entrance and uses the same dialogue and portrait', async()=>{
+  const [page,prior]=await Promise.all(['index.html','santa-v30.html'].map(text));
+  assert.equal(page,prior.replaceAll('v30-snowbell','v31-evergreen'));
+  const [now,old]=await Promise.all(['v31-evergreen','v30-snowbell'].map(v=>json('assets/'+v+'/timing.json')));
+  assert.deepEqual(now,old);
+  for (const [file,budget] of [['visit.mp4',28_100_000],['light.mp4',9_900_000]]) {
+    const movie=await readFile(new URL('assets/v31-evergreen/'+file,docs));
+    assert(movie.length<budget && movie.length>8_000_000);
+    assert(movie.indexOf('moov')>0 && movie.indexOf('moov')<movie.indexOf('mdat'));
   }
 });
