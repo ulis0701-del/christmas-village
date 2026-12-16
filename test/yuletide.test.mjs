@@ -81,7 +81,7 @@ test('Snowbell keeps the V29 restoration page and the voice and replay cues',asy
 });
 
 test('Evergreen retains the complete Snowbell entrance and uses the same dialogue and portrait', async()=>{
-  const [page,prior]=await Promise.all(['index.html','santa-v30.html'].map(text));
+  const [page,prior]=await Promise.all(['santa-v31.html','santa-v30.html'].map(text));
   assert.equal(page,prior.replaceAll('v30-snowbell','v31-evergreen'));
   const [now,old]=await Promise.all(['v31-evergreen','v30-snowbell'].map(v=>json('assets/'+v+'/timing.json')));
   assert.deepEqual(now,old);
@@ -89,5 +89,20 @@ test('Evergreen retains the complete Snowbell entrance and uses the same dialogu
     const movie=await readFile(new URL('assets/v31-evergreen/'+file,docs));
     assert(movie.length<budget && movie.length>8_000_000);
     assert(movie.indexOf('moov')>0 && movie.indexOf('moov')<movie.indexOf('mdat'));
+  }
+});
+
+test('Juniper keeps the V31 page, voice cues and replay point with a smaller first plateau',async()=>{
+  const [page,prior]=await Promise.all(['index.html','santa-v31.html'].map(text));
+  assert.equal(page,prior.replaceAll('v31-evergreen','v32-juniper')
+    .replace('v28-stardust/threshold.js?v=2','v32-juniper/threshold.js?v=1'));
+  const versions=['v32-juniper','v31-evergreen'];
+  const [now,old]=await Promise.all(versions.map(v=>json('assets/'+v+'/timing.json')));
+  assert.deepEqual(now,old);
+  for(const file of ['light.mp4','visit.mp4']){
+    const [fresh,before]=await Promise.all(versions.map(v=>readFile(new URL('assets/'+v+'/'+file,docs))));
+    assert(fresh.length>8_000_000);
+    assert(fresh.indexOf('moov')>0 && fresh.indexOf('moov')<fresh.indexOf('mdat'));
+    assert(fresh.length<before.length*(file==='light.mp4'?.995:1.02));
   }
 });

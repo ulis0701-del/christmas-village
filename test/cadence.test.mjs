@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../docs/assets/v28-stardust/threshold.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../docs/assets/v32-juniper/threshold.js',import.meta.url),'utf8');
 
 function fixture({native=true,reduced=false,mask=true}={}){
   const pending=new Map(),style=new Map(),attrs=new Set(),events={};
@@ -163,4 +163,21 @@ test('jamb, scale and film shading remain local and release at the indoor cue',(
   f.step(2.43);
   for(const layer of [f.road,f.film])assert.equal(Object.keys(layer.style).filter(k=>k.startsWith('--')).length,0);
   assert.equal(f.style.size,0);
+});
+
+test('compact entry retains the real facade until the dolly and releases it on rotation',()=>{
+  const light=fixture(), hd=fixture();
+  light.film.currentSrc='https://example.test/assets/v32-juniper/light.mp4?v=1';
+  hd.film.currentSrc='https://example.test/assets/v32-juniper/visit.mp4?v=1';
+  light.step(1.37);hd.step(1.37);
+  assert(+light.style.get('--gate-cover') > .97);
+  assert(+hd.style.get('--gate-cover') < .6);
+  light.step(1.50);
+  assert(+light.style.get('--gate-cover') < .85);
+  assert(+light.style.get('--gate-cover') > .2);
+  light.frame.clientWidth=844;light.frame.clientHeight=390;light.events.resize();
+  assert.equal(light.style.get('--gate-cover'),'0');
+  const g=fixture({native:false});
+  g.film.currentSrc=light.film.currentSrc;g.step(1.72);
+  assert.equal(g.style.get('--gate-cover'),'0');
 });
